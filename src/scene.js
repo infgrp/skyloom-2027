@@ -1,7 +1,7 @@
 import * as T from 'three'
-import { night, random } from './night.js'
+import { night, random, film } from './night.js'
 import { flight, smooth } from './choreography.js'
-import { drone } from './drone.js'
+import { fleet, span } from './fleet.js'
 
 function lights(pos, color, fire = false) {
   const geo = new T.BufferGeometry()
@@ -17,7 +17,10 @@ function lights(pos, color, fire = false) {
    vec4 p=modelViewMatrix*vec4(position,1.);
    gl_Position=projectionMatrix*p;
    col=tint;
-   gl_PointSize=clamp(size/max(.2,-p.z),5.,ratio*${fire ? '14.' : '70.'});
+   float depth=max(.05,-p.z);
+   gl_PointSize=clamp(size/depth,5.,ratio*${fire ? '18.' : '58.'});
+   ${fire ? '' : 'col*=.28+.72*smoothstep(2.,27.,depth); if(depth<2.)gl_PointSize*=.66;'}
+   gl_Position.z-=.00055;
   }`,
     fragmentShader: `
    varying vec3 col;
@@ -25,13 +28,16 @@ function lights(pos, color, fire = false) {
     vec2 p=gl_PointCoord-.5;
     float r=length(p)*2.;
     if(r>1.)discard;
-    float core=1.-smoothstep(.076,.158,r);
-    float halo=exp(-7.0*r)*.85+exp(-3.95*r)*.17;
+    float core=1.-smoothstep(.083,.168,r);
+    float halo=exp(-8.5*r)*.72+exp(-4.95*r)*.14;
+    halo+=.09*exp(-abs(p.y)*85.-abs(p.x)*6.);
     vec3 c=col*(halo+core*.91)+col*col*core*.30;
-    gl_FragColor=vec4(c,1.);
+    gl_FragColor=vec4(c,0.);
    }`,
     transparent: true,
-    blending: T.AdditiveBlending,
+    blending: T.CustomBlending,
+    blendSrc: T.OneFactor,
+    blendDst: T.OneFactor,
     depthWrite: false,
   })
   const group = new T.Points(geo, mat)
@@ -60,7 +66,9 @@ function fireworks() {
     for (let k = 0; k < 138; k++) {
       let a = r() * 6.283,
         v = 0.13 + r() ** 0.68
-      rays.push([Math.cos(a) * v, Math.sin(a) * v, r(), r()])
+      const dz = r() * 2 - 1,
+        plane = Math.sqrt(1 - dz * dz)
+      rays.push([Math.cos(a) * v * plane, Math.sin(a) * v * plane, r(), r(), dz * v])
     }
     bursts.push({ rays })
   }
@@ -73,7 +81,7 @@ function fireworks() {
       let k = (t + i * 0.71) % 4.9,
         cycle = Math.floor((t + i * 0.71) / 4.9)
       let alpha = smooth((t - 7) / 2) * (1 - smooth((k - 1.05) / 1.6)) * smooth(k / 0.14)
-      if (t > 17 && t < 51) alpha *= 0.48
+      alpha *= 1 - 0.93 * smooth((t - 13.8) / 2.5) * (1 - smooth((t - 40) / 4))
       if (!poster && alpha < 0.01) continue
       let col = shades[(i * 7 + cycle) % 6],
         side = i % 2 ? -1 : 1
@@ -83,18 +91,18 @@ function fireworks() {
       let size = 10 + 9 * (0.5 + 0.5 * Math.cos(i * 7 + cycle * 1.8))
       if (poster) {
         if (i >= 4) continue
-        k = [0.91, 1.22, 0.49, 0.65][i] + (t - 12) * 0.39
+        k = [0.86, 1.02, 0.54, 0.64][i] + (t - 12) * 0.39
         x = side * (i < 2 ? 71 : 80)
         y = [26, 21, -3, -8][i]
         col = shades[[0, 1, 5, 4][i]]
-        size = [17, 19, 9, 11][i]
-        alpha = 0.9
+        size = [20, 21, 11, 12][i]
+        alpha = 0.78
       }
       if (aspect < 1.25) {
         x = side * (28 + 12 * Math.sin(i * 5 + cycle))
-        y = (i % 4 < 2 ? 1 : -1) * (41 + 4 * Math.sin(i))
+        y = (i % 4 < 2 ? 1 : -1) * (49 + 4 * Math.sin(i))
       }
-      for (const [dx, dy, p, q] of bursts[i].rays) {
+      for (const [dx, dy, p, q, dz] of bursts[i].rays) {
         let bright = (0.45 + p * 0.86) * alpha
         for (let l = 0; l < 18; l++) {
           let v = k * (1 - l * (0.022 + 0.013 * q)),
@@ -106,7 +114,7 @@ function fireworks() {
             (l === 0 ? 2.15 : 0.87)
           pos[j] = x + dx * d
           pos[j + 1] = y + dy * d - 2.36 * v * v
-          pos[j + 2] = -16 - 6 * q
+          pos[j + 2] = -18 - 6 * q + dz * d
           color[j++] = col[0] * b
           color[j++] = col[1] * b
           color[j++] = col[2] * b
@@ -117,113 +125,147 @@ function fireworks() {
   }
   return fx
 }
+
 export function createShow(canvas) {
   const renderer = new T.WebGLRenderer({
     canvas,
-    antialias: true,
     alpha: false,
     powerPreference: 'high-performance',
   })
+  renderer.autoClear = false
+  renderer.setClearColor(0, 0)
   const scene = new T.Scene(),
-    camera = new T.PerspectiveCamera(45, 1, 0.025, 510)
-  const bg = night(),
-    model = drone(),
+    camera = new T.PerspectiveCamera(45, 1, 0.014, 1500)
+  const bg = night(renderer),
+    effect = film(renderer),
     data = flight(),
     swarm = lights(data.pos, data.color),
     fx = fireworks()
-  const key = new T.DirectionalLight(0xffecde, 3),
+  const updateFleet = fleet(scene, data)
+  const key = new T.DirectionalLight(0xffecde, 3.3),
     rim = new T.DirectionalLight(0x559dff, 5)
   key.position.set(4, 7, 3)
   rim.position.set(-3, 1, -2)
-  scene.add(bg, swarm, model, key, rim, new T.HemisphereLight(0xb9dbff, 0x435c99, 1.8), fx)
+  scene.add(swarm, key, rim, new T.HemisphereLight(0xb9dbff, 0x435c99, 1.8), fx)
   let width, height, ratio
   function resize() {
     width = canvas.clientWidth
     height = canvas.clientHeight
-    ratio = Math.min(2, window.devicePixelRatio, 2240 / Math.max(width, height))
+    ratio = Math.min(2, window.devicePixelRatio, 2100 / Math.max(width, height))
     renderer.setPixelRatio(ratio)
     renderer.setSize(width, height, false)
+    effect.resize(canvas.width, canvas.height)
     camera.aspect = width / height
     camera.updateProjectionMatrix()
   }
   resize()
-  const target = new T.Vector3()
-  function draw(t, mode = 0, yaw = 0, pitch = 0, zoom = 1, poster = false) {
+  const target = new T.Vector3(),
+    spot = new T.Vector3(),
+    ray = new T.Vector3()
+  const view = { az: 0, el: 0, dist: 126, look: -9, focus: -1 }
+  function pick(px, py) {
+    const x = (px / width) * 2 - 1,
+      y = 1 - (py / height) * 2
+    let best = Infinity,
+      id = data.lead
+    for (let j = 0; j < data.pos.length; j += 3) {
+      ray.fromArray(data.pos, j).project(camera)
+      if (ray.z > 1 || ray.z < 0) continue
+      let d = ((x - ray.x) * camera.aspect) ** 2 + (y - ray.y) ** 2
+      if (d < best) {
+        best = d
+        id = j / 3
+      }
+    }
+    return id
+  }
+  const follow = (idx) => spot.fromArray(data.pos, idx * 3)
+  function draw(t, mode = 0, yaw = 0, pitch = 0, zoom = 1, poster = false, focus = -1, hover = 0) {
     const a = camera.aspect,
-      wide = Math.max(1, 1.42 / a)
-    const pull = smooth((t - 3.3) / 7.2)
-    const pano = mode === 1,
-      free = mode === 2
-    const far =
-      wide *
-      (pano
-        ? 138
-        : 119 +
-          4 * Math.sin(0.52 * t) +
-          8 * Math.cos(t * 0.82) * Math.sin(Math.PI * smooth((t - 16) / 35)))
-    let distance = far,
-      az = 0,
+      wide = Math.max(1, 1.42 / a),
+      small = Math.max(1, 1.18 / a)
+    const ease = (start, end) => smooth((t - start) / (end - start))
+    let az = 0,
       el = 0,
-      look = -8 * wide,
+      dist = 137 * wide,
+      look = -8.5 * wide,
       bank = 0
-    if (!pano && !free) {
-      const close = (2.32 + 0.11 * t + 0.22 * Math.cos(1.4 * t)) * Math.max(1, 1.29 / a)
-      distance = close * Math.pow(far / close, pull)
-      const sweep = smooth((t - 15) / 5) * (1 - smooth((t - 34) / 7))
+    const pull = ease(3.4, 9.85)
+    if (!mode) {
+      const inOrbit = ease(17.7, 21.9) * (1 - ease(24, 29.4))
+      const butterfly = ease(26, 30) * (1 - ease(34, 37.5))
+      const heart = ease(33, 36.8) * (1 - ease(38.7, 43.5))
+      const dive = ease(14, 16.7) * (1 - ease(17, 21))
+      const wideShot = 121 + 3 * Math.sin(0.49 * t) - inOrbit * 10 + butterfly * 13 - heart * 12
+      const close = span * (2.38 + 0.1 * t + 0.19 * Math.cos(1.4 * t)) * Math.max(1, 1.29 / a)
+      dist = close * Math.pow((wideShot * wide) / close, pull)
+      dist *= 1 - dive * 0.89
       az =
-        (0.62 * Math.cos(0.69 * t) + 0.12) * (1 - pull) +
-        pull * (0.103 * Math.sin(t * 0.49) + sweep * 0.57 * Math.sin(t * 0.52))
+        (0.54 * Math.cos(0.69 * t) + 0.13) * (1 - pull) +
+        pull *
+          (0.105 * Math.sin(t * 0.49) +
+            inOrbit * 0.96 * Math.sin((t - 22.1) * 0.66) +
+            butterfly * 0.45 * Math.sin((t - 31.6) * 0.82) +
+            heart * 0.75 * Math.sin((t - 38) * 0.68))
       el =
         (0.31 * Math.cos(t * 0.89) - 0.028) * (1 - pull) +
-        pull * (0.053 * Math.sin(t * 0.63) + sweep * 0.25 * Math.cos(t * 0.93))
-      bank = 0.047 * Math.sin(t * 1.23) * (1 - pull) + 0.05 * sweep * Math.sin(t)
-      look = look * pull * pull * pull + 0.11 * (1 - pull)
+        pull *
+          (0.025 * Math.sin(t * 0.63) +
+            inOrbit * 0.19 * Math.cos(t * 0.93) +
+            butterfly * 0.11 * Math.sin(t * 1.12))
+      bank =
+        0.042 * Math.sin(t * 1.23) * (1 - pull) +
+        0.46 * dive * Math.sin(t * 0.92) +
+        0.07 * inOrbit * Math.sin(t)
+      look = look * pull ** 6 * (1 - dive) + 0.021 * (1 - pull) + butterfly * 3.2
+      focus = t < 7.4 ? data.lead : -1
     }
-    if (free) {
+    if (mode === 2) {
+      dist = zoom
       az = yaw
       el = pitch
-      distance *= zoom
-      look *= Math.min(zoom, 1)
-    }
-    if (poster) {
-      distance = 121 * wide
-      az = 0.024
-      el = 0.023
       look = -8.5 * wide
     }
-    if (a < 0.85) look -= 4 * wide * smooth((distance - 35) / 60)
-    target.set(0, look, 0)
+    if (poster) {
+      dist = 124 * wide
+      az = 0.015
+      el = 0.006
+      look = -8 * wide
+      focus = -1
+    }
+    if (a < 0.85) look -= 4 * wide * smooth((dist - 35) / 60)
+    az += hover
+    Object.assign(view, { az, el, dist, look, focus })
     camera.position.set(
-      distance * Math.sin(az) * Math.cos(el),
-      distance * Math.sin(el) + look,
-      distance * Math.cos(az) * Math.cos(el),
+      dist * Math.sin(az) * Math.cos(el),
+      dist * Math.sin(el) + look,
+      dist * Math.cos(az) * Math.cos(el),
     )
+    data.frame(t, camera.position)
+    target.set(0, look, 0)
+    if (mode === 2 && focus >= 0) {
+      const strength = 1 - smooth((dist - 1.5 * small) / (120 * wide))
+      target.lerp(follow(focus), strength)
+      camera.position.add(target)
+      camera.position.y -= look
+    }
     camera.lookAt(target)
     camera.rotateZ(bank)
-    const uniforms = bg.material.uniforms
-    uniforms.aspect.value = a
-    uniforms.t.value = t
-    uniforms.pan.value = Math.sin(az) * Math.min(0.18, Math.max(0, (1 - a / 2.25) * 0.49))
-    uniforms.tilt.value = -0.13 * el
-    uniforms.hue.value.set(
-      ...(t < 8 || (t > 18 && t < 29)
-        ? [0.08, 0.47, 1]
-        : t >= 29 && t < 39
-          ? [1, 0.1, 0.36]
-          : [1, 0.48, 0.12]),
-    )
-    data.frame(t)
-    model.visible = t < 9.5 && distance < 52
-    if (model.visible) {
-      model.position.fromArray(data.pos, data.lead * 3)
-      model.userData.update(t)
-      data.color.fill(0, data.lead * 3, data.lead * 3 + 3)
+    camera.updateMatrixWorld()
+    const close = 1 - smooth((dist - 1) / 8)
+    updateFleet(camera, t, focus)
+    const scale = Math.min(1.29, Math.sqrt(wide))
+    swarm.userData.refresh(height * ratio, ratio, 3.19 * scale)
+    fx.visible = dist > 54 || poster
+    if (fx.visible) {
+      fx.userData.animate(t, a, poster)
+      fx.userData.refresh(height * ratio, ratio, 2.06 * scale)
     }
-    const scale = Math.min(1.16, Math.sqrt(wide))
-    swarm.userData.refresh(height * ratio, ratio, 4.55 * scale)
-    fx.userData.animate(t, a, poster)
-    fx.userData.refresh(height * ratio, ratio, 2.18 * scale)
+    effect.begin()
+    const horizon = bg(camera, az, mode === 2 ? el : el * 0.32, t, poster)
+    effect.foreground()
     renderer.render(scene, camera)
+    effect.finish(t, horizon, close)
   }
-  return { draw, resize }
+  return { draw, resize, pick, view, lead: data.lead }
 }

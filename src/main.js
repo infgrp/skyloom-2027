@@ -4,6 +4,8 @@ import { chapters } from './choreography.js'
 
 const $ = (id) => document.getElementById(id)
 const paths = {
+  share:
+    '<circle cx="6" cy="12" r="2.6"/><circle cx="18" cy="5" r="2.6"/><circle cx="18" cy="19" r="2.6"/><path d="M8.3 10.7 15.6 6.4M8.3 13.3l7.3 4.3"/>',
   play: '<path fill="currentColor" stroke-linejoin="round" d="M7 4.8v14.4L19 12Z"/>',
   pause: '<path stroke-width="4" d="M8 5v14m8-14v14"/>',
   prev: '<path fill="currentColor" d="M19 5 8 12l11 7z"/><path stroke-width="2.5" d="M5 5v14"/>',
@@ -28,10 +30,23 @@ function icon(id, key, label) {
   if (label) el.setAttribute('aria-label', label)
   if (el.ariaLabel) el.title = el.ariaLabel
 }
-for (let id of ['prev', 'play', 'next', 'full']) icon(id, id)
+for (let id of ['prev', 'play', 'next', 'full', 'share']) icon(id, id)
 icon('sound', 'mute')
 icon('camIcon', 'cinema')
 icon('chevron', 'arrow')
+$('share').onclick = async () => {
+  const url = new URL('./', location.href).href
+  try {
+    if (navigator.share && matchMedia('(pointer:coarse)').matches)
+      await navigator.share({ title: document.title, url })
+    else {
+      await navigator.clipboard.writeText(url)
+      toast('공연 링크를 복사했습니다.')
+    }
+  } catch (e) {
+    if (e.name !== 'AbortError') window.prompt('공연 링크를 복사하세요.', url)
+  }
+}
 const music = new Audio(import.meta.env.BASE_URL + 'skyloom.mp3')
 music.preload = 'none'
 music.loop = true
@@ -52,7 +67,77 @@ let playing = false,
   dirty = true,
   show,
   last = 0
-let timer, idle
+let timer,
+  idle,
+  focus = -1,
+  travel = 130,
+  bearing = 0,
+  hover = 0,
+  shift = 0,
+  lastDraw = 0
+const normal = () => 124 * Math.max(1, (1.42 * innerHeight) / innerWidth)
+const close = () => 0.57 * Math.max(1, (1.14 * innerHeight) / innerWidth)
+function panel() {
+  $('orbitTools').hidden = mode !== 2
+  $('camera').title = '카메라 선택'
+  $('explore').setAttribute('aria-pressed', String(mode === 2))
+  $('track').textContent =
+    focus >= 0 && travel < 7 ? '#' + String(focus + 1).padStart(4, '0') + ' 추적 중' : '기체 확대'
+  $('rear').textContent = Math.cos(bearing) < 0 ? '앞면 보기' : '뒷면 보기'
+  for (let [i, b] of [...$('menu').children].entries())
+    b.setAttribute('aria-pressed', String(i === mode))
+  icon('camIcon', keys[mode])
+  $('mode').textContent = names[mode]
+}
+function manual() {
+  if (!show || mode === 2) return
+  const v = show.view
+  if (poster) {
+    time = 12
+    update()
+  }
+  mode = 2
+  poster = false
+  bearing = yaw = v.az
+  pitch = v.el
+  travel = zoom = v.dist
+  focus = v.focus
+  if (focus < 0 && zoom < 55) focus = show.pick(innerWidth / 2, innerHeight / 2)
+  hover = shift = 0
+  dirty = true
+  panel()
+}
+function inspect(x, y) {
+  if (!show) return
+  manual()
+  focus = show.pick(x, y)
+  travel = close()
+  if (Math.abs(pitch) < 0.08) pitch = 0.21
+  dirty = true
+  panel()
+  wake()
+}
+$('explore').onclick = () => {
+  $('menu').children[mode === 2 ? 0 : 2].click()
+}
+$('track').onclick = () => inspect(innerWidth * 0.5, innerHeight * 0.5)
+$('rear').onclick = () => {
+  const facing = Math.cos(yaw) < 0 ? 0 : Math.PI
+  bearing = yaw + Math.atan2(Math.sin(facing - yaw), Math.cos(facing - yaw))
+  pitch = 0
+  panel()
+  dirty = true
+  wake()
+}
+$('resetView').onclick = () => {
+  travel = normal()
+  bearing = yaw + Math.atan2(-Math.sin(yaw), Math.cos(yaw))
+  pitch = 0.025
+  dirty = true
+  panel()
+  wake()
+}
+
 function toast(text) {
   $('notice').textContent = text
   clearTimeout(timer)
@@ -144,9 +229,17 @@ names.forEach((name, i) => {
   btn.innerHTML = svg(keys[i]) + name
   btn.setAttribute('aria-pressed', String(i === mode))
   btn.onclick = () => {
+    if (i === 2) {
+      manual()
+      menu(false)
+      toast('드래그로 회전 · 드론 더블클릭으로 추적')
+      return
+    }
     mode = i
-    zoom = 1
-    yaw = pitch = 0
+    focus = -1
+    panel()
+    zoom = travel = normal()
+    yaw = pitch = bearing = 0
     dirty = true
     if (poster && mode !== 0) {
       poster = false
@@ -157,7 +250,6 @@ names.forEach((name, i) => {
     icon('camIcon', keys[i])
     $('mode').textContent = name
     menu(false)
-    if (i === 2) toast('드래그로 회전 · 휠 또는 두 손가락으로 확대')
   }
   $('menu').append(btn)
 })
@@ -183,7 +275,10 @@ document.addEventListener('pointerdown', (e) => {
 document.addEventListener('pointermove', wake)
 document.addEventListener('keydown', (e) => {
   wake()
-  if (e.key === 'Escape') menu(false)
+  if (e.key === 'Escape') {
+    menu(false)
+    if (mode === 2) $('menu').firstElementChild.click()
+  }
   if (e.target === input && e.key.startsWith('Arrow')) return
   if (e.code === 'Space' && e.target.tagName !== 'BUTTON') {
     e.preventDefault()
@@ -199,56 +294,121 @@ const span = () => {
   let [a, b] = fingers.values()
   return Math.hypot(a.x - b.x, a.y - b.y)
 }
+const clamp = (d) => Math.max(close() * 0.72, Math.min(normal() * 1.95, d))
+let tap = 0,
+  tapTimer
 canvas.onpointerdown = (e) => {
+  if (!show) return
   canvas.setPointerCapture(e.pointerId)
   fingers.set(e.pointerId, e)
-  drag = { x: e.x, y: e.y, yaw, pitch, zoom, span: fingers.size === 2 ? span() : 0 }
+  const v = show.view
+  drag = {
+    x: e.x,
+    y: e.y,
+    yaw: v.az,
+    pitch: v.el,
+    zoom: v.dist,
+    span: fingers.size === 2 ? span() : 0,
+    moved: false,
+  }
+  if (fingers.size === 2) {
+    manual()
+    drag.moved = true
+    focus = show.pick(
+      (e.x + [...fingers.values()][0].x) / 2,
+      (e.y + [...fingers.values()][0].y) / 2,
+    )
+  }
 }
 canvas.onpointermove = (e) => {
-  if (!drag || mode !== 2 || !fingers.has(e.pointerId)) return
+  if (!drag || !fingers.has(e.pointerId)) {
+    if (e.pointerType === 'mouse' && mode !== 2) shift = (e.x / innerWidth - 0.5) * 0.25
+    return
+  }
   fingers.set(e.pointerId, e)
-  if (fingers.size === 2) zoom = Math.min(2.2, Math.max(0.23, (drag.zoom * drag.span) / span()))
-  else {
-    yaw = drag.yaw - (e.x - drag.x) * 0.007
-    pitch = Math.min(1.2, Math.max(-1.2, drag.pitch + (e.y - drag.y) * 0.006))
+  if (Math.hypot(e.x - drag.x, e.y - drag.y) < 4 && !drag.moved) return
+  manual()
+  drag.moved = true
+  clearTimeout(tapTimer)
+  if (fingers.size === 2) {
+    travel = clamp((drag.zoom * drag.span) / span())
+  } else {
+    bearing = yaw = drag.yaw - ((e.x - drag.x) * Math.PI * 2) / Math.min(innerWidth * 1.08, 1250)
+    pitch = Math.min(1.36, Math.max(-1.36, drag.pitch + (e.y - drag.y) * 0.005))
   }
   dirty = true
+  panel()
 }
+canvas.onpointerleave = () => (shift = 0)
 canvas.onpointerup = canvas.onpointercancel = (e) => {
   fingers.delete(e.pointerId)
-  if (
-    drag &&
-    e.type === 'pointerup' &&
-    mode !== 2 &&
-    Math.hypot(e.x - drag.x, e.y - drag.y) < 6 &&
-    e.pointerType === 'mouse'
-  )
-    play()
+  if (drag && !drag.moved && e.type === 'pointerup' && Math.hypot(e.x - drag.x, e.y - drag.y) < 5) {
+    if (performance.now() - tap < 360 && tap > 0) {
+      clearTimeout(tapTimer)
+      inspect(e.x, e.y)
+      tap = 0
+    } else {
+      tap = performance.now()
+      if (e.pointerType === 'mouse') tapTimer = setTimeout(play, 365)
+    }
+  }
   drag = null
 }
 canvas.onwheel = (e) => {
-  if (mode === 2) {
-    zoom = Math.min(2.2, Math.max(0.23, zoom * Math.exp(e.deltaY * 0.001)))
-    dirty = true
-  }
+  if (!show) return
+  e.preventDefault()
+  manual()
+  if ((focus < 0 || travel >= normal() * 0.91) && e.deltaY < 0) focus = show.pick(e.x, e.y)
+  travel = clamp(
+    travel * Math.exp(Math.max(-1.1, Math.min(1.1, e.deltaY * (e.deltaMode ? 0.09 : 0.0033)))),
+  )
+  dirty = true
+  panel()
+  wake()
 }
-let lastPoster = 0
 function render(now) {
+  let dt = Math.max(0, Math.min(0.12, (now - lastDraw) * 0.001))
+  lastDraw = now
   if (playing) {
-    time = (time + (now - last) * 0.001) % 60
+    time = (time + Math.max(0, now - last) * 0.001) % 60
     if (audible && !music.paused && Math.abs(music.currentTime - time) > 0.18)
       music.currentTime = time
     update()
     dirty = true
   }
   last = now
-  if (dirty || (poster && now - lastPoster > 40)) {
+  const amt = 1 - Math.exp(-dt * 8.3)
+  if (mode === 2) {
+    if (Math.abs(zoom - travel) > 0.0001 || Math.abs(yaw - bearing) > 0.0001) {
+      zoom *= Math.pow(travel / zoom, amt)
+      yaw += (bearing - yaw) * amt
+      dirty = true
+    }
+    if (zoom >= normal() * 0.985 && travel >= normal() && focus >= 0) {
+      focus = -1
+      panel()
+    }
+  } else if (Math.abs(hover - shift) > 0.0001) {
+    hover += (shift - hover) * amt
+    dirty = true
+  }
+  if (dirty || (poster && now - lastPoster > 45)) {
     lastPoster = now
-    show.draw(poster ? 12 + Math.sin(now * 0.0006) * 0.33 : time, mode, yaw, pitch, zoom, poster)
+    show.draw(
+      poster ? 12 + Math.sin(now * 0.0006) * 0.33 : time,
+      mode,
+      yaw,
+      pitch,
+      zoom,
+      poster,
+      focus,
+      hover,
+    )
     dirty = false
   }
   requestAnimationFrame(render)
 }
+let lastPoster = 0
 async function init() {
   await document.fonts.load('740 142px "Pretendard Variable"', '새해 복 많이 받으세요')
   show = createShow(canvas)
@@ -272,5 +432,5 @@ async function init() {
 init().catch((error) => {
   console.error(error)
   stage.innerHTML =
-    '<div class="fallback"><h1>2027 새해 드론쇼</h1><p>3D 재생에는 WebGL 2와 그래픽 가속이 필요합니다.</p><a href="https://github.com/infgrp/skyloom-2027/releases/download/v1.0.0/Skyloom-2027.mp4">영상 다운로드 (MP4)</a></div>'
+    '<div class="fallback"><h1>2027 새해 드론쇼</h1><p>3D 재생에는 WebGL 2와 그래픽 가속이 필요합니다.</p><a href="https://github.com/infgrp/skyloom-2027/releases/download/v1.0.0/Skyloom-2027.mp4">이전 공연 영상 다운로드 (MP4)</a></div>'
 })

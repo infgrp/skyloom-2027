@@ -450,3 +450,119 @@ footer,
     height: 35px;
   }
 }
+#sky {
+  cursor: grab;
+}
+#sky:active {
+  cursor: grabbing;
+}
+#orbitTools:not([hidden]) {
+  position: absolute;
+  top: max(4vh, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  background: #081531bb;
+  border: 1px solid #d9e9ff38;
+  padding: 4px;
+  backdrop-filter: blur(20px);
+  border-radius: 32px;
+  white-space: nowrap;
+  transition: opacity 0.45s;
+}
+#orbitTools button {
+  height: 34px;
+  border-radius: 30px;
+  padding: 0 14px;
+  font-size: 13px;
+  font-weight: 600;
+}
+#orbitTools button:hover {
+  background: #d8f5ff26;
+}
+#track {
+  color: var(--cyan);
+  background: #58dfff16;
+}
+#notice {
+  width: max-content;
+  top: 19%;
+  word-break: keep-all;
+}
+.idle #orbitTools {
+  opacity: 0;
+  pointer-events: none;
+}
+.idle #sky {
+  cursor: none;
+}
+@media (max-width: 1030px) {
+  #orbitTools:not([hidden]) {
+    top: calc(max(4vh, 24px) + 55px);
+  }
+}
+@media (max-width: 480px) {
+  .fleet {
+    display: none;
+  }
+  #orbitTools button {
+    padding: 0 11px;
+    font-size: 12px;
+    height: 29px;
+  }
+  #notice {
+    top: 21%;
+  }
+}
+@media (max-height: 480px) {
+  #orbitTools:not([hidden]) {
+    top: 9px;
+  }
+  .fleet {
+    display: none;
+  }
+  .brand {
+    font-size: 0;
+  }
+}
+.views {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+#explore {
+  border: 1px solid #d9e9ff4a;
+  border-radius: 50%;
+  background: #101b3285;
+  width: 44px;
+  height: 44px;
+}
+#explore:hover,
+#explore[aria-pressed='true'] {
+  color: #8deaff;
+  background: #213c5b;
+}
+#explore svg {
+  width: 35px;
+  height: 28px;
+}
+@media (max-width: 720px) {
+  #explore {
+    width: 38px;
+    height: 38px;
+  }
+  .views {
+    gap: 6px;
+  }
+}
+@media (max-width: 380px) {
+  #explore {
+    display: none;
+  }
+}
+@media (max-height: 460px) and (max-width: 740px) {
+  #orbitTools:not([hidden]) {
+    top: 48px;
+  }
+}

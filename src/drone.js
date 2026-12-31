@@ -96,10 +96,15 @@ export function drone() {
       strut.rotation.z = sx * 0.41
       box(0.372 * sx, -0.179, 0.22 * sz, 0.047, 0.031, 0.14, 0.014, rim)
     }
-  hull.userData.update = (t) => {
+  hull.userData.update = (t, r, g, b) => {
+    const gain = 1 / Math.max(0.08, r, g, b)
+    light.color.setRGB(r * gain, g * gain, b * gain)
+    white.color.copy(light.color).multiplyScalar(1.8).addScalar(0.22)
+    aura.material.color.copy(light.color)
+    led.color.copy(light.color).multiplyScalar(1.3)
     blades.forEach((b, i) => (b.rotation.y = t * (i % 3 === 0 ? 49 : -51) + i))
     hull.rotation.set(0.036 * Math.sin(t * 3), 0.14 * Math.sin(t), 0.052 * Math.sin(t * 2))
-    light.intensity = 1.14 + 0.4 * Math.sin(t * 3)
+    light.intensity = 0.044 + 0.013 * Math.sin(t * 3)
     aura.material.opacity = 0.73 + 0.14 * Math.sin(t * 3)
   }
   return hull

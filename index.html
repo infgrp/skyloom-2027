@@ -6,8 +6,15 @@
     <meta name="theme-color" content="#03091a" />
     <meta
       name="description"
-      content="밤하늘에 2,027대의 드론이 수놓는 60초간의 새해 인사. 세 가지 카메라로 감상하세요."
+      content="밤하늘에 5,000대의 드론이 수놓는 60초간의 새해 인사. 세 가지 카메라로 감상하세요."
     />
+    <meta property="og:title" content="Skyloom · 2027 새해 드론쇼" />
+    <meta
+      property="og:description"
+      content="5,000대의 드론과 함께하는 한밤의 비행. 화면을 돌려 보고, 드론 한 대를 골라 따라가 보세요."
+    />
+    <meta property="og:image" content="https://infgrp.github.io/skyloom-2027/skyloom-preview.jpg" />
+    <meta property="og:url" content="https://infgrp.github.io/skyloom-2027/" />
     <title>Skyloom · 2027 새해 드론쇼</title>
     <link rel="icon" href="./mark.svg" />
   </head>
@@ -21,7 +28,8 @@
       <header>
         <div class="brand"><img src="./mark.svg" alt="" />Skyloom</div>
         <div class="tools">
-          <div class="fleet"><i></i>2,027 DRONES</div>
+          <div class="fleet"><i></i>5,000 DRONES</div>
+          <button id="share" aria-label="공연 링크 공유"></button>
           <button id="sound" aria-label="소리 켜기"></button>
           <button id="full" aria-label="전체 화면"></button>
         </div>
@@ -38,6 +46,26 @@
             <button id="next" aria-label="다음 장면"></button>
           </div>
           <div class="views">
+            <button
+              id="explore"
+              aria-label="360도 회전과 기체 추적"
+              title="360° 자유 시점 · 드래그로 회전하고 드론을 더블클릭해 보세요"
+            >
+              <svg viewBox="0 0 46 34" fill="none" stroke="currentColor" stroke-width="1.6">
+                <path d="M6 16C-2 22 5 28 23 28S48 22 40 16M19 24l5 4-5 4" />
+                <text
+                  x="23"
+                  y="17"
+                  text-anchor="middle"
+                  fill="currentColor"
+                  stroke="none"
+                  font-size="15"
+                  font-weight="750"
+                >
+                  360°
+                </text>
+              </svg>
+            </button>
             <button id="camera" aria-expanded="false" aria-controls="menu">
               <span id="camIcon"></span><span id="mode">시네마틱</span><span id="chevron"></span>
             </button>
@@ -64,6 +92,11 @@
           <time>01:00</time>
         </div>
       </footer>
+      <div id="orbitTools" hidden>
+        <button id="track" title="가운데 드론 추적">기체 확대</button>
+        <button id="rear">뒷면 보기</button>
+        <button id="resetView">전체 복귀</button>
+      </div>
       <div id="notice" role="status"></div>
     </main>
     <script type="module" src="./src/main.js"></script>
