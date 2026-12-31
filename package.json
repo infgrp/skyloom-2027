@@ -4,6 +4,8 @@
   "description": "",
   "scripts": {
     "dev": "vite",
+    "plan": "node tools/plan.mjs",
+    "test": "node tools/verify-paths.mjs && node tools/verify-camera.mjs",
     "build": "vite build --base=./",
     "preview": "vite preview"
   },

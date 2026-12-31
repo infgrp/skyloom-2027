@@ -411,9 +411,25 @@ function render(now) {
 let lastPoster = 0
 async function init() {
   await document.fonts.load('740 142px "Pretendard Variable"', '새해 복 많이 받으세요')
-  show = createShow(canvas)
+  show = await createShow(canvas)
+  const quality = $('quality')
+  const report = ({ w, h, ultra }) => {
+    quality.disabled = false
+    quality.textContent = ultra ? '4K' : 'HD'
+    quality.ariaLabel = quality.title =
+      '렌더링 해상도 ' + w + ' × ' + h + ' · ' + (ultra ? 'HD' : '4K') + '로 변경'
+    dirty = true
+  }
+  report(show.resize())
+  quality.onclick = () => {
+    const info = show.quality()
+    report(info)
+    toast('렌더링 해상도 ' + info.w + ' × ' + info.h)
+    wake()
+  }
   window.addEventListener('resize', () => {
-    show.resize()
+    report(show.resize())
+    $('notice').textContent = ''
     dirty = true
   })
   document.addEventListener('visibilitychange', () => {

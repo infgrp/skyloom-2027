@@ -126,6 +126,9 @@ export function fleet(scene, data) {
   detail.scale.setScalar(span)
   scene.add(bodies, near, detail)
   const old = new Float32Array(data.pos.length)
+  const clip = new T.Matrix4(),
+    bounds = new T.Frustum(),
+    envelope = new T.Sphere(new T.Vector3(), 0.27)
   let previous = -1
   return (camera, t, focus) => {
     let nearest = focus,
@@ -147,11 +150,15 @@ export function fleet(scene, data) {
     detail.visible = detail.position.distanceTo(camera.position) < 8
     bodies.material.uniforms.t.value = t
     near.material.uniforms.t.value = t
+    clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+    bounds.setFromProjectionMatrix(clip)
     let farCount = 0,
       nearCount = 0
     for (let i = 0; i < COUNT; i++) {
       const j = i * 3,
         seed = i * 2.399963
+      envelope.center.fromArray(pos, j)
+      if (!bounds.intersectsSphere(envelope)) continue
       const f = dt > 0 && dt < 0.15 ? 1 / dt : 0
       let ax = 0.036 * Math.cos(seed + t * 2.3) - 0.21 * Math.tanh((pos[j] - old[j]) * f * 0.04)
       let az =

@@ -70,9 +70,9 @@ function sky(renderer) {
   const dome = plane(
     `
  uniform sampler2D starMap;
- uniform float angle,tilt,aspect,t,beams;
+ uniform float angle,tilt,aspect,t,beams,lens;
  void main(){
-  vec2 q=(v-.5)*vec2(aspect,1.)*.828427;
+  vec2 q=(v-.5)*vec2(aspect,1.)*lens;
   vec2 polar=vec2((atan(q.x)-angle)*.15915494+.5,q.y+tilt+.22);
   vec3 skyColor=texture2D(starMap,polar).rgb;
   float height=q.y+tilt+.06;
@@ -95,6 +95,7 @@ function sky(renderer) {
       aspect: { value: 1 },
       t: { value: 0 },
       beams: { value: 0 },
+      lens: { value: 0.828427 },
     },
   )
   dome.renderOrder = -500
@@ -270,6 +271,7 @@ export function night(renderer) {
   background.add(dome, star, buildings(), bridge())
   return (camera, az, el, t, poster) => {
     cam.aspect = camera.aspect
+    cam.fov = camera.fov
     cam.updateProjectionMatrix()
     const pitch = 0.081 - el * 0.66
     cam.rotation.set(pitch, az, 0, 'YXZ')
@@ -278,28 +280,31 @@ export function night(renderer) {
     u.angle.value = az
     u.tilt.value = pitch
     u.aspect.value = cam.aspect
+    const lens = 2 * Math.tan((cam.fov * Math.PI) / 360)
+    u.lens.value = lens
     u.t.value = t
     u.beams.value = poster
       ? 0.5
       : Math.max(0, Math.min(1, (t - 7) / 2, (15 - t) / 1.6)) +
         Math.max(0, Math.min(1, (t - 50) / 4))
     renderer.render(background, cam)
-    return Math.max(0.001, Math.min(1.12, 0.5 - Math.tan(pitch + 0.118) / 0.8284))
+    return Math.max(0.001, Math.min(1.12, 0.5 - Math.tan(pitch + 0.118) / lens))
   }
 }
 // A multi-resolution light pyramid drives both the optical glow and wind-rippled reflections.
 export function film(renderer) {
-  const target = (depthBuffer = false) =>
+  const target = (depthBuffer = false, hdr = true) =>
     new T.WebGLRenderTarget(1, 1, {
       depthBuffer,
-      type: renderer.extensions.has('EXT_color_buffer_float')
-        ? T.HalfFloatType
-        : T.UnsignedByteType,
+      type:
+        hdr && renderer.extensions.has('EXT_color_buffer_float')
+          ? T.HalfFloatType
+          : T.UnsignedByteType,
     })
-  const main = target(true),
-    bg = target(true),
-    fore = target(true),
-    levels = [target(), target(), target(), target(), target()]
+  const main = target(false, false),
+    bg = target(true, false),
+    fore = target(true, false),
+    levels = Array.from({ length: 5 }, () => target(false, false))
   const compose = plane(
     `uniform sampler2D base,fg;void main(){
    vec4 a=texture2D(fg,v);gl_FragColor=vec4(a.rgb+texture2D(base,v).rgb*(1.-clamp(a.a,0.,1.)),1.);
@@ -320,6 +325,7 @@ export function film(renderer) {
     { src: { value: null }, d: { value: new T.Vector2() }, threshold: { value: 0 } },
   )
   const uni = {
+    base: { value: bg.texture },
     fg: { value: fore.texture },
     src: { value: main.texture },
     line: { value: 0.26 },
@@ -331,14 +337,15 @@ export function film(renderer) {
   const grade = plane(
     noise +
       `
- uniform sampler2D fg,src,b0,b1,b2,b3,b4;
+ uniform sampler2D base,fg,src,b0,b1,b2,b3,b4;
  uniform float line,time,macro,vignette;
  vec3 bloom(vec2 uv){
    return .14*texture2D(b0,uv).rgb+.18*texture2D(b1,uv).rgb+
     .27*texture2D(b2,uv).rgb+.43*texture2D(b3,uv).rgb+.63*texture2D(b4,uv).rgb;
  }
  void main(){
-  vec3 col=texture2D(src,v).rgb;
+  vec4 body=texture2D(fg,v);
+  vec3 col;
   float f=line-v.y;
   if(f>0.){
     vec2 p=vec2(v.x*37.,f*640.);
@@ -353,10 +360,9 @@ export function film(renderer) {
     vec3 sheen=texture2D(b3,vec2(q.x,line+.05)).rgb*(1.-smoothstep(.82,1.,line));
     col=vec3(.006,.026,.062)+(reflection*.87+sheen*.35)*max(.1,.81-f*1.6)*(.76+.6*s+.4*w);
     col+=vec3(.03,.065,.117)*max(0.,s+r+w)*.64;
-    vec4 body=texture2D(fg,v);
     col=col*(1.-clamp(body.a,0.,1.))+body.rgb+bloom(v)*.43;
   }else{
-    col+=bloom(v)*mix(1.01,.36,macro);
+    col=body.rgb+texture2D(base,v).rgb*(1.-body.a)+bloom(v)*mix(1.01,.36,macro);
   }
   col*=1.-vignette*.78*dot(v-.5,v-.5);
   vec3 knee=max(col-.67,0.);
@@ -369,9 +375,14 @@ export function film(renderer) {
   const eye = new T.Camera()
   return {
     resize(w, h) {
-      main.setSize(w, h)
+      // Keep all visible geometry at full resolution. The inset target is only
+      // used by the glow and the distorted reflections below the waterline.
+      const decimate = Math.max(w, h) > 2500
+      main.setSize(decimate ? w >> 1 : w, decimate ? h >> 1 : h)
       bg.setSize(w, h)
       fore.setSize(w, h)
+      w = main.width
+      h = main.height
       for (let o of levels) {
         w = Math.max(1, w >> 1)
         h = Math.max(1, h >> 1)
@@ -394,7 +405,7 @@ export function film(renderer) {
         const u = blur.material.uniforms
         u.src.value = src.texture
         u.d.value.set(0.93 / src.width, 0.93 / src.height)
-        u.threshold.value = i === 0 ? 0.31 : 0
+        u.threshold.value = i === 0 ? 0.245 : 0
         renderer.setRenderTarget(levels[i])
         renderer.render(blur, eye)
         src = levels[i]

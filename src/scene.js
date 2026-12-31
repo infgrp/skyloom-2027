@@ -1,7 +1,9 @@
 import * as T from 'three'
 import { night, random, film } from './night.js'
 import { flight, smooth } from './choreography.js'
-import { fleet, span } from './fleet.js'
+import { fleet } from './fleet.js'
+import { cinema } from './camera.js'
+import dataUrl from './formation.bin?url'
 
 function lights(pos, color, fire = false) {
   const geo = new T.BufferGeometry()
@@ -18,19 +20,22 @@ function lights(pos, color, fire = false) {
    gl_Position=projectionMatrix*p;
    col=tint;
    float depth=max(.05,-p.z);
-   gl_PointSize=clamp(size/depth,5.,ratio*${fire ? '18.' : '58.'});
+   gl_PointSize=clamp(size/depth,5.,ratio*${fire ? '20.' : '66.'});
    ${fire ? '' : 'col*=.28+.72*smoothstep(2.,27.,depth); if(depth<2.)gl_PointSize*=.66;'}
+   // Trim almost-transparent outer pixels. Lens scatter continues in the bloom pass.
+   gl_PointSize*=.59;
    gl_Position.z-=.00055;
   }`,
     fragmentShader: `
    varying vec3 col;
    void main(){
     vec2 p=gl_PointCoord-.5;
-    float r=length(p)*2.;
-    if(r>1.)discard;
+    float r=length(p)*1.18;
+    if(r>.59)discard;
     float core=1.-smoothstep(.083,.168,r);
     float halo=exp(-8.5*r)*.72+exp(-4.95*r)*.14;
-    halo+=.09*exp(-abs(p.y)*85.-abs(p.x)*6.);
+    halo+=.09*exp(-abs(p.y)*50.-abs(p.x)*3.5);
+    halo*=1.-smoothstep(.42,.59,r);
     vec3 c=col*(halo+core*.91)+col*col*core*.30;
     gl_FragColor=vec4(c,0.);
    }`,
@@ -126,7 +131,10 @@ function fireworks() {
   return fx
 }
 
-export function createShow(canvas) {
+export async function createShow(canvas) {
+  const res = await fetch(dataUrl)
+  if (!res.ok) throw Error('Could not load the flight data')
+  const data = flight(new Float32Array(await res.arrayBuffer()))
   const renderer = new T.WebGLRenderer({
     canvas,
     alpha: false,
@@ -138,7 +146,6 @@ export function createShow(canvas) {
     camera = new T.PerspectiveCamera(45, 1, 0.014, 1500)
   const bg = night(renderer),
     effect = film(renderer),
-    data = flight(),
     swarm = lights(data.pos, data.color),
     fx = fireworks()
   const updateFleet = fleet(scene, data)
@@ -148,15 +155,34 @@ export function createShow(canvas) {
   rim.position.set(-3, 1, -2)
   scene.add(swarm, key, rim, new T.HemisphereLight(0xb9dbff, 0x435c99, 1.8), fx)
   let width, height, ratio
+  const gl = renderer.getContext()
+  const limit = Math.min(
+    renderer.capabilities.maxTextureSize,
+    gl.getParameter(gl.MAX_RENDERBUFFER_SIZE),
+  )
+  let ultra =
+    limit >= 3840 &&
+    (Math.max(innerWidth, innerHeight) >= 1024 || window.devicePixelRatio * innerWidth >= 3200)
   function resize() {
-    width = canvas.clientWidth
-    height = canvas.clientHeight
-    ratio = Math.min(2, window.devicePixelRatio, 2100 / Math.max(width, height))
-    renderer.setPixelRatio(ratio)
-    renderer.setSize(width, height, false)
-    effect.resize(canvas.width, canvas.height)
+    width = Math.max(1, canvas.clientWidth)
+    height = Math.max(1, canvas.clientHeight)
+    const long = ultra ? 3840 : 1920
+    ratio = Math.min(
+      limit / Math.max(width, height),
+      long / Math.max(width, height),
+      Math.sqrt((long * long * 9) / 16 / (width * height)),
+    )
+    const w = Math.round(width * ratio),
+      h = Math.round(height * ratio)
+    renderer.setSize(w, h, false)
+    effect.resize(w, h)
     camera.aspect = width / height
     camera.updateProjectionMatrix()
+    return { w, h, ultra }
+  }
+  function quality() {
+    ultra = !ultra && limit >= 3840
+    return resize()
   }
   resize()
   const target = new T.Vector3(),
@@ -184,82 +210,63 @@ export function createShow(canvas) {
     const a = camera.aspect,
       wide = Math.max(1, 1.42 / a),
       small = Math.max(1, 1.18 / a)
-    const ease = (start, end) => smooth((t - start) / (end - start))
-    let az = 0,
+    let az = hover,
       el = 0,
       dist = 137 * wide,
       look = -8.5 * wide,
       bank = 0
-    const pull = ease(3.4, 9.85)
-    if (!mode) {
-      const inOrbit = ease(17.7, 21.9) * (1 - ease(24, 29.4))
-      const butterfly = ease(26, 30) * (1 - ease(34, 37.5))
-      const heart = ease(33, 36.8) * (1 - ease(38.7, 43.5))
-      const dive = ease(14, 16.7) * (1 - ease(17, 21))
-      const wideShot = 121 + 3 * Math.sin(0.49 * t) - inOrbit * 10 + butterfly * 13 - heart * 12
-      const close = span * (2.38 + 0.1 * t + 0.19 * Math.cos(1.4 * t)) * Math.max(1, 1.29 / a)
-      dist = close * Math.pow((wideShot * wide) / close, pull)
-      dist *= 1 - dive * 0.89
-      az =
-        (0.54 * Math.cos(0.69 * t) + 0.13) * (1 - pull) +
-        pull *
-          (0.105 * Math.sin(t * 0.49) +
-            inOrbit * 0.96 * Math.sin((t - 22.1) * 0.66) +
-            butterfly * 0.45 * Math.sin((t - 31.6) * 0.82) +
-            heart * 0.75 * Math.sin((t - 38) * 0.68))
-      el =
-        (0.31 * Math.cos(t * 0.89) - 0.028) * (1 - pull) +
-        pull *
-          (0.025 * Math.sin(t * 0.63) +
-            inOrbit * 0.19 * Math.cos(t * 0.93) +
-            butterfly * 0.11 * Math.sin(t * 1.12))
-      bank =
-        0.042 * Math.sin(t * 1.23) * (1 - pull) +
-        0.46 * dive * Math.sin(t * 0.92) +
-        0.07 * inOrbit * Math.sin(t)
-      look = look * pull ** 6 * (1 - dive) + 0.021 * (1 - pull) + butterfly * 3.2
-      focus = t < 7.4 ? data.lead : -1
+    const shot = !mode && !poster ? cinema(t, a, hover) : null
+    if (shot) {
+      ;({ az, el, dist, look, bank } = shot)
+      focus = shot.lock > 0 ? data.lead : -1
+      camera.position.set(shot.x, shot.y, shot.z)
+    } else {
+      if (mode === 2) {
+        az = yaw
+        el = pitch
+        dist = zoom
+      }
+      if (poster) {
+        dist = 124 * wide
+        az = 0.015 + hover
+        el = 0.006
+        look = -8 * wide
+        focus = -1
+      }
+      if (a < 0.85) look -= 4 * wide * smooth((dist - 35) / 60)
+      camera.position.set(
+        dist * Math.sin(az) * Math.cos(el),
+        dist * Math.sin(el) + look,
+        dist * Math.cos(az) * Math.cos(el),
+      )
     }
-    if (mode === 2) {
-      dist = zoom
-      az = yaw
-      el = pitch
-      look = -8.5 * wide
-    }
-    if (poster) {
-      dist = 124 * wide
-      az = 0.015
-      el = 0.006
-      look = -8 * wide
-      focus = -1
-    }
-    if (a < 0.85) look -= 4 * wide * smooth((dist - 35) / 60)
-    az += hover
-    Object.assign(view, { az, el, dist, look, focus })
-    camera.position.set(
-      dist * Math.sin(az) * Math.cos(el),
-      dist * Math.sin(el) + look,
-      dist * Math.cos(az) * Math.cos(el),
-    )
     data.frame(t, camera.position)
-    target.set(0, look, 0)
-    if (mode === 2 && focus >= 0) {
-      const strength = 1 - smooth((dist - 1.5 * small) / (120 * wide))
-      target.lerp(follow(focus), strength)
-      camera.position.add(target)
-      camera.position.y -= look
+    if (shot) {
+      if (shot.lock) camera.position.addScaledVector(follow(0), shot.lock)
+      camera.rotation.set(-el, az, bank, 'YXZ')
+    } else {
+      target.set(0, look, 0)
+      if (mode === 2 && focus >= 0) {
+        const strength = 1 - smooth((dist - 1.5 * small) / (120 * wide))
+        target.lerp(follow(focus), strength)
+        camera.position.add(target)
+        camera.position.y -= look
+      }
+      camera.lookAt(target)
     }
-    camera.lookAt(target)
-    camera.rotateZ(bank)
+    camera.fov = shot?.fov ?? 45
+    camera.updateProjectionMatrix()
     camera.updateMatrixWorld()
+    Object.assign(view, { az, el, dist, look, focus })
     const close = 1 - smooth((dist - 1) / 8)
     updateFleet(camera, t, focus)
     const scale = Math.min(1.29, Math.sqrt(wide))
-    swarm.userData.refresh(height * ratio, ratio, 3.19 * scale)
+    const opticalScale = Math.max(0.8, canvas.height / 850)
+    swarm.userData.refresh(canvas.height, opticalScale, 3.19 * scale * (45 / camera.fov) ** 0.77)
     fx.visible = dist > 54 || poster
     if (fx.visible) {
       fx.userData.animate(t, a, poster)
-      fx.userData.refresh(height * ratio, ratio, 2.06 * scale)
+      fx.userData.refresh(canvas.height, opticalScale, 2.06 * scale)
     }
     effect.begin()
     const horizon = bg(camera, az, mode === 2 ? el : el * 0.32, t, poster)
@@ -267,5 +274,5 @@ export function createShow(canvas) {
     renderer.render(scene, camera)
     effect.finish(t, horizon, close)
   }
-  return { draw, resize, pick, view, lead: data.lead }
+  return { draw, resize, quality, pick, view, lead: data.lead }
 }
