@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#03091a" />
+    <meta
+      name="description"
+      content="밤하늘에 2,027대의 드론이 수놓는 60초간의 새해 인사. 세 가지 카메라로 감상하세요."
+    />
+    <title>Skyloom · 2027 새해 드론쇼</title>
+    <link rel="icon" href="./mark.svg" />
+  </head>
+  <body>
+    <main id="stage">
+      <canvas
+        id="sky"
+        aria-label="강변의 밤하늘에서 펼쳐지는 2027 새해맞이 드론 라이트 쇼"
+      ></canvas>
+      <div id="shade"></div>
+      <header>
+        <div class="brand"><img src="./mark.svg" alt="" />Skyloom</div>
+        <div class="tools">
+          <div class="fleet"><i></i>2,027 DRONES</div>
+          <button id="sound" aria-label="소리 켜기"></button>
+          <button id="full" aria-label="전체 화면"></button>
+        </div>
+      </header>
+      <footer>
+        <section>
+          <div class="label">
+            <div class="eyebrow">NEW YEAR SPECIAL</div>
+            <h1>2027 새해 드론쇼</h1>
+          </div>
+          <div id="transport">
+            <button id="prev" aria-label="이전 장면"></button>
+            <button id="play" aria-label="재생"></button>
+            <button id="next" aria-label="다음 장면"></button>
+          </div>
+          <div class="views">
+            <button id="camera" aria-expanded="false" aria-controls="menu">
+              <span id="camIcon"></span><span id="mode">시네마틱</span><span id="chevron"></span>
+            </button>
+            <div id="menu" hidden></div>
+          </div>
+        </section>
+        <div class="timeline">
+          <time id="elapsed">00:00</time>
+          <div id="rail">
+            <div class="track"></div>
+            <div class="fill"></div>
+            <div id="ticks"></div>
+            <input
+              type="range"
+              min="0"
+              max="60"
+              step="0.05"
+              value="0"
+              id="seek"
+              aria-label="재생 위치"
+            />
+            <span id="tip" hidden></span>
+          </div>
+          <time>01:00</time>
+        </div>
+      </footer>
+      <div id="notice" role="status"></div>
+    </main>
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>
