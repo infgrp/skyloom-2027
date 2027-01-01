@@ -38,11 +38,32 @@ function lights(pos, color, fire = false) {
     vertexShader: `
   uniform float ratio,size;
   attribute vec3 tint;
+  ${fire ? 'uniform vec4 origin[10],shade[10];uniform float clock;' : ''}
   varying vec3 col;
   void main(){
-   vec4 p=modelViewMatrix*vec4(position,1.);
+   ${
+     fire
+       ? `
+    int i=gl_VertexID/2484;
+    vec4 base=origin[i];
+    vec4 light=shade[i];
+    if (light.a<.001){ gl_Position=vec4(2.,2.,2.,1.);gl_PointSize=1.;col=vec3(0.);return; }
+    float l=tint.z;
+    float v=base.z*(1.-l*(.022+.013*tint.y));
+    float d=base.w*(1.-exp(-v*1.78));
+    vec3 point=vec3(base.xy,-18.-6.*tint.y)+position*d;
+    point.y-=2.36*v*v;
+    float flash=sin(34.*clock+l*4.+tint.x*158.);
+    float bright=(.45+tint.x*.86)*light.a*(1.-l/18.)*(.36+.64*flash*flash)*(l==0.?2.15:.87);
+    col=light.rgb*bright;
+    vec4 p=modelViewMatrix*vec4(point,1.);
+   `
+       : `
+    vec4 p=modelViewMatrix*vec4(position,1.);
+    col=tint;
+   `
+   }
    gl_Position=projectionMatrix*p;
-   col=tint;
    float depth=max(.05,-p.z);
    gl_PointSize=clamp(size/depth,5.,ratio*${fire ? '20.' : '66.'});
    ${fire ? '' : 'col*=.28+.72*smoothstep(2.,27.,depth); if(depth<2.)gl_PointSize*=.66;'}
@@ -72,18 +93,19 @@ function lights(pos, color, fire = false) {
   group.userData.refresh = (height, ratio, scale) => {
     mat.uniforms.size.value = height * scale
     mat.uniforms.ratio.value = ratio
-    for (const attr of [geo.attributes.position, geo.attributes.tint]) {
-      attr.clearUpdateRanges()
-      if (fire && geo.drawRange.count > 0) attr.addUpdateRange(0, geo.drawRange.count * 3)
-      attr.needsUpdate = true
-    }
+    if (!fire) geo.attributes.position.needsUpdate = geo.attributes.tint.needsUpdate = true
   }
   return group
 }
 // Individual ballistic trails. Every spark is evaluated from show time, including after a seek.
 function fireworks() {
-  const r = random(425),
-    bursts = []
+  const r = random(425)
+  // One static trajectory per ray. Only launch parameters cross the bus each frame.
+  const pos = new Float32Array(10 * 138 * 18 * 3),
+    params = new Float32Array(pos.length)
+  const origin = new Float32Array(40),
+    shade = new Float32Array(40)
+  let j = 0
   const shades = [
     [1, 0.56, 0.15],
     [0.33, 0.68, 1],
@@ -93,21 +115,34 @@ function fireworks() {
     [0.67, 0.44, 1],
   ]
   for (let i = 0; i < 10; i++) {
-    const rays = []
     for (let k = 0; k < 138; k++) {
       let a = r() * 6.283,
         v = 0.13 + r() ** 0.68
       const dz = r() * 2 - 1,
         plane = Math.sqrt(1 - dz * dz)
-      rays.push([Math.cos(a) * v * plane, Math.sin(a) * v * plane, r(), r(), dz * v])
+      const dx = Math.cos(a) * v * plane,
+        dy = Math.sin(a) * v * plane,
+        p = r(),
+        q = r()
+      for (let l = 0; l < 18; l++) {
+        pos[j] = dx
+        params[j++] = p
+        pos[j] = dy
+        params[j++] = q
+        pos[j] = dz * v
+        params[j++] = l
+      }
     }
-    bursts.push({ rays })
   }
-  const pos = new Float32Array(10 * 138 * 18 * 3),
-    color = new Float32Array(pos.length),
-    fx = lights(pos, color, true)
+  const fx = lights(pos, params, true)
+  const u = fx.material.uniforms
+  u.origin = { value: origin }
+  u.shade = { value: shade }
+  u.clock = { value: 0 }
   fx.userData.animate = (t, aspect, poster) => {
-    let j = 0
+    u.clock.value = t
+    shade.fill(0)
+    let last = 0
     for (let i = 0; i < 10; i++) {
       let k = (t + i * 0.71) % 4.9,
         cycle = Math.floor((t + i * 0.71) / 4.9)
@@ -133,26 +168,17 @@ function fireworks() {
         x = side * (28 + 12 * Math.sin(i * 5 + cycle))
         y = (i % 4 < 2 ? 1 : -1) * (49 + 4 * Math.sin(i))
       }
-      for (const [dx, dy, p, q, dz] of bursts[i].rays) {
-        let bright = (0.45 + p * 0.86) * alpha
-        for (let l = 0; l < 18; l++) {
-          let v = k * (1 - l * (0.022 + 0.013 * q)),
-            d = size * (1 - Math.exp(-v * 1.78))
-          let b =
-            bright *
-            (1 - l / 18) *
-            (0.36 + 0.64 * Math.sin(34 * t + l * 4 + p * 158) ** 2) *
-            (l === 0 ? 2.15 : 0.87)
-          pos[j] = x + dx * d
-          pos[j + 1] = y + dy * d - 2.36 * v * v
-          pos[j + 2] = -18 - 6 * q + dz * d
-          color[j++] = col[0] * b
-          color[j++] = col[1] * b
-          color[j++] = col[2] * b
-        }
-      }
+      const n = i * 4
+      origin[n] = x
+      origin[n + 1] = y
+      origin[n + 2] = k
+      origin[n + 3] = size
+      shade.set(col, n)
+      shade[n + 3] = alpha
+      last = i + 1
     }
-    fx.geometry.setDrawRange(0, j / 3)
+    fx.visible = last > 0
+    fx.geometry.setDrawRange(0, last * 138 * 18)
   }
   return fx
 }
@@ -188,7 +214,9 @@ export async function createShow(canvas) {
   )
   let ultra =
     limit >= 3840 &&
-    (Math.max(innerWidth, innerHeight) >= 1024 || window.devicePixelRatio * innerWidth >= 3200)
+    (Math.max(innerWidth, innerHeight) >= 1024 ||
+      (navigator.maxTouchPoints > 1 && Math.min(innerWidth, innerHeight) >= 600) ||
+      window.devicePixelRatio * innerWidth >= 3200)
   function resize() {
     width = Math.max(1, canvas.clientWidth)
     height = Math.max(1, canvas.clientHeight)
@@ -200,7 +228,7 @@ export async function createShow(canvas) {
     )
     const w = Math.round(width * ratio),
       h = Math.round(height * ratio)
-    renderer.setSize(w, h, false)
+    if (canvas.width !== w || canvas.height !== h) renderer.setSize(w, h, false)
     camera.userData.height = h
     bg.resize(w, h)
     camera.aspect = width / height
@@ -233,7 +261,17 @@ export async function createShow(canvas) {
     return id
   }
   const follow = (idx) => spot.fromArray(data.pos, idx * 3)
-  function draw(t, mode = 0, yaw = 0, pitch = 0, zoom = 1, poster = false, focus = -1, hover = 0) {
+  function draw(
+    t,
+    mode = 0,
+    yaw = 0,
+    pitch = 0,
+    zoom = 1,
+    poster = false,
+    focus = -1,
+    hover = 0,
+    load = 0,
+  ) {
     const a = camera.aspect,
       wide = Math.max(1, 1.42 / a),
       small = Math.max(1, 1.18 / a)
@@ -286,6 +324,7 @@ export async function createShow(canvas) {
     camera.updateMatrixWorld()
     Object.assign(view, { az, el, dist, look, focus })
     const close = 1 - smooth((dist - 1) / 8)
+    camera.userData.load = load
     updateFleet(camera, t, focus)
     const scale = Math.min(1.29, Math.sqrt(wide))
     const opticalScale = Math.max(0.8, canvas.height / 850)
@@ -298,5 +337,13 @@ export async function createShow(canvas) {
     bg(camera, az, mode === 2 ? el : el * 0.32, t, poster, close, swarm, fx)
     renderer.render(scene, camera)
   }
-  return { draw, resize, quality, pick, view, lead: data.lead }
+  return {
+    draw,
+    resize,
+    quality,
+    pick,
+    view,
+    lead: data.lead,
+    pixels: () => gl.drawingBufferWidth + ' × ' + gl.drawingBufferHeight,
+  }
 }

@@ -588,3 +588,25 @@ footer,
     top: 48px;
   }
 }
+
+#stats {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 12px);
+  color: #cdf6ff;
+  background: #030d22ce;
+  border: 1px solid #6cc8ee3b;
+  border-radius: 9px;
+  font:
+    12px/1.4 ui-monospace,
+    monospace;
+  padding: 5px 11px;
+  pointer-events: none;
+  white-space: nowrap;
+  z-index: 8;
+}
+#stage:not(.idle) #stats {
+  bottom: auto;
+  top: calc(env(safe-area-inset-top, 0px) + 84px);
+}

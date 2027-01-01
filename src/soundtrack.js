@@ -1,3 +1,4 @@
+import { presentationClock } from './timing.js'
 const track = import.meta.env.BASE_URL + 'skyloom.mp3'
 const length = 60
 
@@ -6,7 +7,7 @@ const length = 60
 export function soundtrack(onInterrupted) {
   const Context = window.AudioContext || window.webkitAudioContext
   if (!Context) return mediaClock()
-  let ctx, bytes, decoded, source, startTime, offset, interruption
+  let clock, ctx, bytes, decoded, source, startTime, offset, interruption
   function preload() {
     bytes ??= fetch(track)
       .then((r) => {
@@ -71,21 +72,21 @@ export function soundtrack(onInterrupted) {
     node.loopEnd = Math.min(buffer.duration, length)
     node.playbackRate.value = node.loopEnd / length
     node.connect(ctx.destination)
+    clock = presentationClock()
     offset = at % length
     startTime = ctx.currentTime + 0.045
     node.start(startTime, offset * node.playbackRate.value)
     source = node
   }
-  function position() {
+  function position(frameTime) {
     if (!source || ctx.state !== 'running') return null
     const stamp = ctx.getOutputTimestamp?.()
     let now = ctx.currentTime
     if (stamp?.performanceTime) {
-      const output =
-        stamp.contextTime + Math.max(0, performance.now() - stamp.performanceTime) / 1000
+      const output = stamp.contextTime + (frameTime - stamp.performanceTime) / 1000
       if (Number.isFinite(output) && Math.abs(now - output) < 0.5) now = Math.min(now, output)
     }
-    return (Math.max(0, now - startTime) + offset) % length
+    return (clock(frameTime, now - startTime) + offset) % length
   }
   return { ready, stop, start, position }
 }

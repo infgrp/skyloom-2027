@@ -1,3 +1,4 @@
+import { frameBudget } from './timing.js'
 import './style.css'
 import { soundtrack } from './soundtrack.js'
 import { createShow } from './scene.js'
@@ -395,14 +396,27 @@ canvas.onwheel = (e) => {
   panel()
   wake()
 }
+const budget = frameBudget()
+const stats =
+  new URLSearchParams(location.search).get('stats') === '1'
+    ? document.createElement('output')
+    : null
+if (stats) {
+  stats.id = 'stats'
+  stats.setAttribute('aria-live', 'off')
+  stage.append(stats)
+}
 function render(now) {
   let dt = Math.max(0, Math.min(0.12, (now - lastDraw) * 0.001))
   lastDraw = now
   if (playing && !preparing) {
-    time = audible ? (music.position() ?? time) : (time + Math.max(0, now - last) * 0.001) % 60
+    const sample = budget.sample(now)
+    if (stats && sample)
+      stats.textContent = show.pixels() + '  ·  ' + sample.fps.toFixed(1) + ' fps'
+    time = audible ? (music.position(now) ?? time) : (time + Math.max(0, now - last) * 0.001) % 60
     update(false)
     dirty = true
-  }
+  } else budget.reset()
   last = now
   const amt = 1 - Math.exp(-dt * 8.3)
   if (mode === 2) {
@@ -430,6 +444,7 @@ function render(now) {
       poster,
       focus,
       hover,
+      budget.level,
     )
     dirty = false
   }
@@ -441,6 +456,7 @@ async function init() {
   show = await createShow(canvas)
   const quality = $('quality')
   const report = ({ w, h, ultra }) => {
+    if (stats) stats.textContent = show.pixels()
     quality.disabled = false
     quality.textContent = ultra ? '4K' : 'HD'
     quality.ariaLabel = quality.title =
@@ -454,10 +470,11 @@ async function init() {
     toast('렌더링 해상도 ' + info.w + ' × ' + info.h)
     wake()
   }
+  // Safari's moving toolbars can emit many resizes for a single gesture.
+  let resizeTimer
   window.addEventListener('resize', () => {
-    report(show.resize())
-    $('notice').textContent = ''
-    dirty = true
+    clearTimeout(resizeTimer)
+    resizeTimer = setTimeout(() => report(show.resize()), 120)
   })
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && playing) play()

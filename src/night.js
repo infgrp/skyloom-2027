@@ -92,17 +92,6 @@ function sky(renderer, lights) {
   vec2 q=(v-.5)*vec2(aspect,1.)*lens;
   vec2 polar=vec2((atan(q.x)-angle)*.15915494+.5,q.y+tilt+.22);
   vec3 skyColor=texture2D(starMap,polar).rgb;
-  float height=q.y+tilt+.06;
-  if(beams>0.&&height>.01){
-    float yaw=atan(q.x)-angle;
-    for(int i=0;i<2;i++){
-     float s=float(i)*2.-1.;
-     float a=atan(sin(yaw)-s*.49,height);
-     float axis=.26*sin(t*.81+s*.85)-s*.4;
-     float beam=exp(-55.*abs(a-axis))+.62*exp(-66.*abs(a-axis-.135*s))+.34*exp(-74.*abs(a-axis-.27*s));
-     skyColor+=mix(vec3(.06,.41,.91),vec3(.7,.13,.42),float(i))*beam*beams*max(0.,cos(yaw))*exp(-height*6.)*.55;
-    }
-  }
   gl_FragColor=vec4((skyColor+haze*mix(.95,.35,macro))*vig,1.);
  }`,
     {
@@ -318,9 +307,13 @@ export function night(renderer) {
    }`,
     { src: { value: null }, d: { value: new T.Vector2() } },
   )
+  // Evaluate the soft searchlights on the bloom surface instead of running
+  // six exponentials per pixel across the full 4K sky.
+  const uLight = dome.material.uniforms
   const scatter = plane(
     `
    uniform sampler2D src;uniform vec2 d;
+   uniform float angle,tilt,aspect,t,beams,lens;
    void main(){
      vec3 c=texture2D(src,v).rgb*.23;
      for(int i=0;i<3;i++){
@@ -328,11 +321,38 @@ export function night(renderer) {
        vec2 a=d*(1.1+3.4*k*k), b=a*vec2(1.,-1.);
        c+=(texture2D(src,v+a).rgb+texture2D(src,v-a).rgb+texture2D(src,v+b).rgb+texture2D(src,v-b).rgb)*(.104-.022*k);
      }
+     vec2 q=(v-.5)*vec2(aspect,1.)*lens;
+       float height=q.y+tilt+.06;
+  if(beams>0.&&height>.01){
+    float yaw=atan(q.x)-angle;
+    for(int i=0;i<2;i++){
+     float s=float(i)*2.-1.;
+     float a=atan(sin(yaw)-s*.49,height);
+     float axis=.26*sin(t*.81+s*.85)-s*.4;
+     float beam=exp(-55.*abs(a-axis))+.62*exp(-66.*abs(a-axis-.135*s))+.34*exp(-74.*abs(a-axis-.27*s));
+     c+=mix(vec3(.06,.41,.91),vec3(.7,.13,.42),float(i))*beam*beams*max(0.,cos(yaw))*exp(-height*6.)*.55;
+    }
+  }
+
      gl_FragColor=vec4(c,1.);
    }`,
-    { src: { value: half.texture }, d: { value: new T.Vector2() } },
+    {
+      angle: uLight.angle,
+      tilt: uLight.tilt,
+      aspect: uLight.aspect,
+      t: uLight.t,
+      beams: uLight.beams,
+      lens: uLight.lens,
+      src: { value: half.texture },
+      d: { value: new T.Vector2() },
+    },
   )
-  let width, height
+  let width,
+    height,
+    prevT = -1,
+    prevAz = 0,
+    prevEl = 0,
+    prevLens = 0
   function render(camera, az, el, t, poster, macro, swarm, fx) {
     cam.aspect = camera.aspect
     cam.fov = camera.fov
@@ -357,28 +377,43 @@ export function night(renderer) {
     u.macro.value = macro
     // Only indirect light is integrated at lower resolution. Draw the actual
     // sky, water, city, airframes and emitters directly into the full canvas.
-    renderer.setRenderTarget(reflection)
-    renderer.clear(true, false, false)
-    renderer.render(city, cam)
-    const scale = reflection.height / height
-    for (const lamp of [swarm, fx]) {
-      if (!lamp.visible) continue
-      const p = lamp.material.uniforms
-      const size = p.size.value,
-        ratio = p.ratio.value
-      p.size.value *= scale
-      p.ratio.value *= scale
-      p.gain.value = 1.16
-      renderer.render(lamp, camera)
-      p.size.value = size
-      p.ratio.value = ratio
-      p.gain.value = 1
+    // Under sustained load only, reuse indirect light for one frame when
+    // the camera barely moves. The river, skyline, drones and sparks stay live.
+    const age = t - prevT
+    const reuse =
+      camera.userData.load === 2 &&
+      !poster &&
+      age > 0 &&
+      age < 0.025 &&
+      Math.abs(az - prevAz) + Math.abs(el - prevEl) + Math.abs(lens - prevLens) < 0.004
+    if (!reuse) {
+      prevT = t
+      prevAz = az
+      prevEl = el
+      prevLens = lens
+      renderer.setRenderTarget(reflection)
+      renderer.clear(true, false, false)
+      renderer.render(city, cam)
+      const scale = reflection.height / height
+      for (const lamp of [swarm, fx]) {
+        if (!lamp.visible) continue
+        const p = lamp.material.uniforms
+        const size = p.size.value,
+          ratio = p.ratio.value
+        p.size.value *= scale
+        p.ratio.value *= scale
+        p.gain.value = 1.16
+        renderer.render(lamp, camera)
+        p.size.value = size
+        p.ratio.value = ratio
+        p.gain.value = 1
+      }
+      renderer.setRenderTarget(half)
+      renderer.render(blur, eye)
+      renderer.setRenderTarget(glow)
+      renderer.render(scatter, eye)
+      renderer.setRenderTarget(null)
     }
-    renderer.setRenderTarget(half)
-    renderer.render(blur, eye)
-    renderer.setRenderTarget(glow)
-    renderer.render(scatter, eye)
-    renderer.setRenderTarget(null)
     renderer.clear(false, true, false)
     renderer.render(background, cam)
     if (line < 1) {
@@ -391,6 +426,7 @@ export function night(renderer) {
     renderer.clearDepth()
   }
   render.resize = (w, h) => {
+    prevT = -1
     width = w
     height = h
     const k = Math.min(1, 960 / Math.max(w, h))

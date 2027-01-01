@@ -5,7 +5,7 @@ import { drone } from './drone.js'
 export const span = 0.196
 // An instanced airframe for each light. Local propeller pivots survive the merge so
 // each motor can rotate independently in a single draw call for the whole fleet.
-function airframes(near = false) {
+function airframes(near = false, distant = false) {
   const positions = [],
     normals = [],
     parts = [],
@@ -26,7 +26,24 @@ function airframes(near = false) {
     raw.dispose()
   }
   const box = (...d) => new T.BoxGeometry(...d)
-  if (near) {
+  // At long range the arms and propellers are narrower than a few pixels.
+  // Retain their 3D spans and motor pivots using thin, two-sided surfaces.
+  if (distant) {
+    part(new T.OctahedronGeometry(0.32).scale(1, 0.62, 1.16), 1, 0, 0.27, 0)
+    part(new T.OctahedronGeometry(0.216), 2, 0, 0.018, 0)
+    const strip = (w, h) => new T.PlaneGeometry(w, h)
+    for (const i of [-1, 1]) {
+      part(strip(1.62, 0.098), 1, 0, 0.25, 0, i * 0.745)
+      part(strip(1.62, 0.105).rotateX(Math.PI * 0.5), 1, 0, 0.25, 0, i * 0.745)
+      for (const k of [-1, 1]) {
+        const x = i * 0.585,
+          z = k * 0.54
+        part(strip(0.17, 0.15), 0, x, 0.255, z)
+        part(strip(0.166, 0.046), k > 0 ? 3 : 4, x, 0.18, z)
+        part(strip(0.87, 0.069).rotateX(Math.PI * 0.46), 0, x, 0.366, z, 0, i * k)
+      }
+    }
+  } else if (near) {
     const round = (x, y, z, r) => new RoundedBoxGeometry(x, y, z, 1, r)
     const cyl = (r, h) => new T.CylinderGeometry(r, r, h, 12)
     part(round(0.57, 0.19, 0.71, 0.09), 0, 0, 0.24, 0)
@@ -90,6 +107,7 @@ function airframes(near = false) {
     )
   }
   const mat = new T.ShaderMaterial({
+    side: distant ? T.DoubleSide : T.FrontSide,
     uniforms: { t: { value: 0 } },
     vertexShader: `
    attribute vec3 offset,lamp,bank,pivot;attribute float part;
@@ -106,15 +124,18 @@ function airframes(near = false) {
     n.xz=rot(bank.z)*n.xz;
     float light=.54+.47*dot(n,normalize(vec3(.44,.81,.6)));
     tint=part<.5?vec3(.055,.09,.16)*light:part<1.5?vec3(.54,.72,.91)*light:part<2.5?lamp*2.2+.07:part<3.5?lamp*1.7:part<4.5?vec3(1.,.04,.06):vec3(.21,.3,.42)*light;
+    #if !defined(DISTANT)
     if(part<1.5||part>4.5){
       vec3 eye=normalize(cameraPosition-offset);
       tint+=.26*lamp*max(0.,-n.y)+vec3(.28,.46,.72)*pow(1.-abs(dot(n,eye)),4.)*.5;
       tint+=.64*pow(max(0.,dot(normalize(vec3(.5,1.,.7)+eye),n)),14.);
     }
+    #endif
     gl_Position=projectionMatrix*modelViewMatrix*vec4(offset+p*${span},1.);
    }`,
     fragmentShader: 'varying vec3 tint; void main(){gl_FragColor=vec4(tint,1.);}',
   })
+  if (distant) mat.defines.DISTANT = 1
   const mesh = new T.Mesh(geo, mat)
   mesh.frustumCulled = false
   return mesh
@@ -122,9 +143,11 @@ function airframes(near = false) {
 export function fleet(scene, data) {
   const bodies = airframes(),
     near = airframes(true),
+    distant = airframes(false, true),
     detail = drone()
   detail.scale.setScalar(span)
-  scene.add(bodies, near, detail)
+  const batches = [distant, bodies, near]
+  scene.add(...batches, detail)
   const old = new Float32Array(data.pos.length)
   const clip = new T.Matrix4(),
     bounds = new T.Frustum(),
@@ -150,16 +173,19 @@ export function fleet(scene, data) {
     detail.visible = detail.position.distanceTo(camera.position) < 8
     bodies.material.uniforms.t.value = t
     near.material.uniforms.t.value = t
+    distant.material.uniforms.t.value = t
     clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
     bounds.setFromProjectionMatrix(clip)
-    let farCount = 0,
+    let distantCount = 0,
+      farCount = 0,
       nearCount = 0
     // At a projected diameter below 14 px the LED covers the airframe.
     // Keep a full 3D track for picking, and instantiate rigid parts as they resolve.
     const cutoff = Math.min(
-      64,
+      64 - 9 * camera.userData.load,
       (0.48 * camera.projectionMatrix.elements[5] * camera.userData.height) / 28,
     )
+    const midLimit = (22 - 2 * camera.userData.load) ** 2
     for (let i = 0; i < COUNT; i++) {
       const j = i * 3,
         seed = i * 2.399963
@@ -177,8 +203,9 @@ export function fleet(scene, data) {
         continue
       }
       const high = d2 < 38
-      const attr = (high ? near : bodies).geometry.attributes,
-        n = high ? nearCount++ : farCount++
+      const far = d2 > midLimit
+      const attr = (high ? near : far ? distant : bodies).geometry.attributes,
+        n = high ? nearCount++ : far ? distantCount++ : farCount++
       attr.offset.setXYZ(n, pos[j], pos[j + 1], pos[j + 2])
       attr.lamp.setXYZ(n, color[j], color[j + 1], color[j + 2])
       attr.bank.setXYZ(n, ax, az, 0.34 * Math.sin(seed) + 0.17 * Math.cos(t * 0.8 + seed))
@@ -187,8 +214,14 @@ export function fleet(scene, data) {
     previous = t
     bodies.geometry.instanceCount = farCount
     near.geometry.instanceCount = nearCount
-    for (let batch of [bodies, near])
+    distant.geometry.instanceCount = distantCount
+    for (let batch of batches)
       if (batch.geometry.instanceCount)
-        for (let k of ['offset', 'lamp', 'bank']) batch.geometry.attributes[k].needsUpdate = true
+        for (let k of ['offset', 'lamp', 'bank']) {
+          const attr = batch.geometry.attributes[k]
+          attr.clearUpdateRanges()
+          attr.addUpdateRange(0, batch.geometry.instanceCount * 3)
+          attr.needsUpdate = true
+        }
   }
 }
