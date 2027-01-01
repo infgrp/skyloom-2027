@@ -32,7 +32,7 @@ function icon(id, key, label) {
   if (el.ariaLabel) el.title = el.ariaLabel
 }
 for (let id of ['prev', 'play', 'next', 'full', 'share']) icon(id, id)
-icon('sound', 'mute')
+icon('sound', 'sound', '소리 끄기')
 icon('camIcon', 'cinema')
 icon('chevron', 'arrow')
 $('share').onclick = async () => {
@@ -60,7 +60,8 @@ const canvas = $('sky'),
   stage = $('stage'),
   input = $('seek')
 let playing = false,
-  audible = false,
+  audible = true,
+  preparing = false,
   poster = true,
   time = 0,
   mode = 0,
@@ -150,26 +151,42 @@ function toast(text) {
 function wake() {
   stage.classList.remove('idle')
   clearTimeout(idle)
-  if (playing && $('menu').hidden) idle = setTimeout(() => stage.classList.add('idle'), 3100)
+  if (playing && !preparing && $('menu').hidden)
+    idle = setTimeout(() => stage.classList.add('idle'), 3100)
 }
-let audioGeneration = 0
-function sync() {
+let audioGeneration = 0,
+  loadingNotice
+function setPreparing(value) {
+  preparing = value
+  $('play').setAttribute('aria-busy', String(value))
+  clearTimeout(loadingNotice)
+  const message = '음악과 공연을 준비하고 있습니다…'
+  if (value) {
+    loadingNotice = setTimeout(() => {
+      clearTimeout(timer)
+      $('notice').textContent = message
+    }, 350)
+  } else if ($('notice').textContent === message) $('notice').textContent = ''
+}
+async function sync() {
   const token = ++audioGeneration
   music.stop()
-  if (!audible || !playing) {
-    return
+  setPreparing(playing && audible)
+  if (!preparing) return
+  const cue = time
+  try {
+    // Unlock audio synchronously, then wait for both the scene and decoded
+    // track. A pause, seek or mute invalidates this particular play request.
+    const [buffer] = await Promise.all([music.ready(cue), visualReady])
+    if (token !== audioGeneration) return
+    music.start(cue, buffer)
+    setPreparing(false)
+    wake()
+  } catch {
+    if (token !== audioGeneration) return
+    play()
+    toast('음악을 시작하지 못했습니다. 재생을 다시 누르거나 소리를 꺼 주세요.')
   }
-  music
-    .ready()
-    .then(() => {
-      if (token === audioGeneration) return music.start(time)
-    })
-    .catch(() => {
-      if (token !== audioGeneration) return
-      audible = false
-      icon('sound', 'mute', '소리 켜기')
-      toast('음원을 재생할 수 없습니다.')
-    })
 }
 const stamp = (t) => '0' + Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0')
 let lastUI = -1
@@ -205,11 +222,10 @@ $('play').onclick = play
 $('sound').onclick = () => {
   audible = !audible
   icon('sound', audible ? 'sound' : 'mute', audible ? '소리 끄기' : '소리 켜기')
-  if (audible && !playing) {
-    music.ready().catch(() => {})
-    toast('재생할 때 음악이 함께 나옵니다.')
-  }
+  if (!playing) toast(audible ? '음악과 함께 재생합니다.' : '소리 없이 재생합니다.')
+  last = performance.now()
   sync()
+  wake()
 }
 $('prev').onclick = () => seek(chapters.findLast(([t]) => time > t + 1)?.[0] ?? 0)
 $('next').onclick = () => seek(chapters.find(([t]) => time < t - 0.05)?.[0] ?? 0)
@@ -382,8 +398,8 @@ canvas.onwheel = (e) => {
 function render(now) {
   let dt = Math.max(0, Math.min(0.12, (now - lastDraw) * 0.001))
   lastDraw = now
-  if (playing) {
-    time = music.position() ?? (time + Math.max(0, now - last) * 0.001) % 60
+  if (playing && !preparing) {
+    time = audible ? (music.position() ?? time) : (time + Math.max(0, now - last) * 0.001) % 60
     update(false)
     dirty = true
   }
@@ -454,9 +470,14 @@ async function init() {
     show.draw(0)
     return
   }
+  // Warm the close-up shaders before the first audible frame.
+  show.draw(0)
   requestAnimationFrame(render)
 }
-init().catch((error) => {
+const visualReady = init()
+visualReady.catch((error) => {
+  playing = false
+  sync()
   console.error(error)
   stage.innerHTML =
     '<div class="fallback"><h1>2027 새해 드론쇼</h1><p>3D 재생에는 WebGL 2와 그래픽 가속이 필요합니다.</p><a href="https://github.com/infgrp/skyloom-2027/releases/download/v1.0.0/Skyloom-2027.mp4">이전 공연 영상 다운로드 (MP4)</a></div>'

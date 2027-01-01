@@ -1,81 +1,107 @@
-// Decode the existing 60 s track once. The audio thread schedules a single
-// continuous loop, even if a complex frame blocks the main thread.
+const track = import.meta.env.BASE_URL + 'skyloom.mp3'
+const length = 60
+
+// Fetch only the compressed bytes on page load. Creating and resuming the
+// audio context must happen in the original Play event, before the first await.
 export function soundtrack(onInterrupted) {
-  if (!window.AudioContext) return mediaClock()
-  let ctx, buffer, source, epoch, decoded
+  const Context = window.AudioContext || window.webkitAudioContext
+  if (!Context) return mediaClock()
+  let ctx, bytes, decoded, source, startTime, offset, interruption
+  function preload() {
+    bytes ??= fetch(track)
+      .then((r) => {
+        if (!r.ok) throw Error('Audio unavailable')
+        return r.arrayBuffer()
+      })
+      .catch((e) => {
+        bytes = null
+        throw e
+      })
+    return bytes
+  }
+  preload().catch(() => {}) // Retry on play if speculative loading failed.
+
+  function stateChanged() {
+    clearTimeout(interruption)
+    if (!source || ctx.state === 'running' || document.hidden) return
+    // Let a temporary system interruption resume the same source. If the OS
+    // requires another gesture, preserve the cue rather than advancing silently.
+    ctx.resume().catch(() => {})
+    interruption = setTimeout(() => {
+      if (source && ctx.state !== 'running') onInterrupted()
+    }, 1500)
+  }
+
   async function ready() {
     if (!ctx) {
-      // Activate from the original tap, before fetching or decoding.
       if (navigator.audioSession) {
         try {
           navigator.audioSession.type = 'playback'
         } catch {}
       }
-      ctx = new AudioContext({ latencyHint: 'interactive' })
-      ctx.onstatechange = () => {
-        if (source && ctx.state !== 'running') onInterrupted()
-      }
+      ctx = new Context({ latencyHint: 'playback' })
+      ctx.onstatechange = stateChanged
     }
     const running = ctx.resume()
-    buffer ??= fetch(import.meta.env.BASE_URL + 'skyloom.mp3')
-      .then((r) => {
-        if (!r.ok) throw Error('Audio unavailable')
-        return r.arrayBuffer()
+    decoded ??= preload()
+      .then((data) => {
+        bytes = null
+        return ctx.decodeAudioData(data)
       })
-      .then((bytes) => ctx.decodeAudioData(bytes))
       .catch((e) => {
-        buffer = null
+        decoded = null
         throw e
       })
-    ;[, decoded] = await Promise.all([running, buffer])
+    const [, buffer] = await Promise.all([running, decoded])
+    return buffer
   }
+
   function stop() {
+    clearTimeout(interruption)
     if (!source) return
     source.stop()
     source.disconnect()
     source = null
   }
-  function start(at) {
-    source = ctx.createBufferSource()
-    source.buffer = decoded
-    source.loop = true
-    source.loopEnd = Math.min(decoded.duration, 60)
-    source.playbackRate.value = source.loopEnd / 60
-    source.connect(ctx.destination)
-    const now = ctx.currentTime
-    epoch = now - at
-    source.startedAt = now
-    source.start(now, (at % 60) * source.playbackRate.value)
+  function start(at, buffer) {
+    if (ctx.state !== 'running') throw Error('Audio context did not start')
+    const node = ctx.createBufferSource()
+    node.buffer = buffer
+    node.loop = true
+    node.loopEnd = Math.min(buffer.duration, length)
+    node.playbackRate.value = node.loopEnd / length
+    node.connect(ctx.destination)
+    offset = at % length
+    startTime = ctx.currentTime + 0.045
+    node.start(startTime, offset * node.playbackRate.value)
+    source = node
   }
   function position() {
-    if (!source) return null
-    // Interpolate the hardware clock between render quanta.
+    if (!source || ctx.state !== 'running') return null
     const stamp = ctx.getOutputTimestamp?.()
-    const now =
-      stamp?.performanceTime && ctx.state === 'running'
-        ? Math.min(
-            ctx.currentTime,
-            stamp.contextTime + Math.max(0, performance.now() - stamp.performanceTime) / 1000,
-          )
-        : ctx.currentTime
-    return (Math.max(now, source.startedAt) - epoch + 60) % 60
+    let now = ctx.currentTime
+    if (stamp?.performanceTime) {
+      const output =
+        stamp.contextTime + Math.max(0, performance.now() - stamp.performanceTime) / 1000
+      if (Number.isFinite(output) && Math.abs(now - output) < 0.5) now = Math.min(now, output)
+    }
+    return (Math.max(0, now - startTime) + offset) % length
   }
   return { ready, stop, start, position }
 }
 
-// Media element fallback for browsers without Web Audio. Seek only on an
-// explicit seek or resume, never in the drawing loop.
+// Without Web Audio, play() also has to run directly inside the tap.
 function mediaClock() {
-  const player = new Audio(import.meta.env.BASE_URL + 'skyloom.mp3')
+  const player = new Audio(track)
   player.preload = 'auto'
   player.loop = true
   return {
-    ready: () => Promise.resolve(),
-    start(at) {
-      if (Math.abs(player.currentTime - at) > 0.04) player.currentTime = at % 60
+    ready(at) {
+      player.currentTime = at % length
       return player.play()
     },
+    start() {},
     stop: () => player.pause(),
-    position: () => (player.paused || player.seeking ? null : player.currentTime % 60),
+    position: () => (player.paused || player.seeking ? null : player.currentTime % length),
   }
 }
