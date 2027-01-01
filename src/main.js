@@ -1,5 +1,7 @@
 import { frameBudget } from './timing.js'
 import './style.css'
+import { recording } from './measure.js'
+import { reportPanel } from './report.js'
 import { soundtrack } from './soundtrack.js'
 import { createShow } from './scene.js'
 import { chapters } from './choreography.js'
@@ -155,6 +157,23 @@ function wake() {
   if (playing && !preparing && $('menu').hidden)
     idle = setTimeout(() => stage.classList.add('idle'), 3100)
 }
+const capture = recording()
+const statsMode = new URLSearchParams(location.search).get('stats')
+const tablet =
+  /iPad/.test(navigator.userAgent) ||
+  (navigator.maxTouchPoints > 1 &&
+    (navigator.platform === 'MacIntel' || Math.min(screen.width, screen.height) >= 600))
+const autoReport = statsMode === '1' || (statsMode !== '0' && tablet)
+const results = reportPanel({
+  pause: () => {
+    if (playing) play()
+  },
+  replay: () => {
+    seek(0)
+    play()
+  },
+})
+let resolution = ''
 let audioGeneration = 0,
   loadingNotice
 function setPreparing(value) {
@@ -170,6 +189,7 @@ function setPreparing(value) {
   } else if ($('notice').textContent === message) $('notice').textContent = ''
 }
 async function sync() {
+  capture.suspend()
   const token = ++audioGeneration
   music.stop()
   setPreparing(playing && audible)
@@ -201,6 +221,7 @@ function update(force = true) {
 }
 function seek(t) {
   time = Math.max(0, Math.min(60, t))
+  capture.reset(time === 60 ? 0 : time)
   poster = false
   dirty = true
   update()
@@ -305,6 +326,7 @@ document.addEventListener('pointerdown', (e) => {
 document.addEventListener('pointermove', wake)
 document.addEventListener('keydown', (e) => {
   wake()
+  if (results.dialog.open) return
   if (e.key === 'Escape') {
     menu(false)
     if (mode === 2) $('menu').firstElementChild.click()
@@ -413,8 +435,17 @@ function render(now) {
     const sample = budget.sample(now)
     if (stats && sample)
       stats.textContent = show.pixels() + '  ·  ' + sample.fps.toFixed(1) + ' fps'
-    time = audible ? (music.position(now) ?? time) : (time + Math.max(0, now - last) * 0.001) % 60
-    update(false)
+    const next = audible ? music.position(now) : (time + Math.max(0, now - last) * 0.001) % 60
+    if (next == null) capture.suspend()
+    else {
+      const result = capture.sample(now, next, budget.level, mode, audible, resolution)
+      time = next
+      if (result) {
+        if (autoReport) time = 60
+        results.complete(result, autoReport)
+      }
+    }
+    update(time === 60)
     dirty = true
   } else budget.reset()
   last = now
@@ -456,7 +487,8 @@ async function init() {
   show = await createShow(canvas)
   const quality = $('quality')
   const report = ({ w, h, ultra }) => {
-    if (stats) stats.textContent = show.pixels()
+    resolution = show.pixels()
+    if (stats) stats.textContent = resolution
     quality.disabled = false
     quality.textContent = ultra ? '4K' : 'HD'
     quality.ariaLabel = quality.title =
