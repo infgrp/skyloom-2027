@@ -37,7 +37,7 @@ function plane(fragmentShader, uniforms = {}) {
 }
 // Bake a full celestial panorama once. The Milky Way, ridge lines and clouds have
 // different noise scales. Camera yaw then samples a continuous 360 degree sky.
-function sky(renderer) {
+function sky(renderer, lights) {
   const tex = new T.WebGLRenderTarget(4096, 1024, { wrapS: T.RepeatWrapping, depthBuffer: false })
   const bake = plane(
     noise +
@@ -69,9 +69,26 @@ function sky(renderer) {
   bake.geometry.dispose()
   const dome = plane(
     `
- uniform sampler2D starMap;
+ uniform sampler2D starMap,reflected,glow,ripples;
+ uniform float line,macro;
  uniform float angle,tilt,aspect,t,beams,lens;
  void main(){
+  float f=line-v.y;
+  vec3 haze=texture2D(glow,v).rgb;
+  float vig=1.-.74*dot(v-.5,v-.5);
+  if(f>0.){
+    vec2 p=vec2(v.x*37.,f*640.);
+    float r=texture2D(ripples,(p+t*vec2(.9,-2.1))/256.).r-.5;
+    float w=texture2D(ripples,(p*vec2(.38,.34)-t*vec2(.39,.93))/256.).r-.5;
+    float s=texture2D(ripples,(p*vec2(2.,2.4)+t*vec2(.45,-4.9))/256.).r-.5;
+    float c=(.06+.74*f)*(r+w+.56*s);
+    vec2 q=vec2(v.x+.073*c,line+.002+abs(f*1.68+c*1.67));
+    vec3 light=texture2D(reflected,q).rgb*.91+texture2D(glow,q).rgb;
+    vec3 water=vec3(.006,.026,.062)+light*(1.-smoothstep(.86,1.,q.y))*max(.1,.75-f*1.48)*(.76+.6*s+.4*w);
+    water+=vec3(.03,.065,.117)*max(0.,s+r+w)*.64;
+    gl_FragColor=vec4((water+.38*haze)*vig,1.);
+    return;
+  }
   vec2 q=(v-.5)*vec2(aspect,1.)*lens;
   vec2 polar=vec2((atan(q.x)-angle)*.15915494+.5,q.y+tilt+.22);
   vec3 skyColor=texture2D(starMap,polar).rgb;
@@ -86,9 +103,10 @@ function sky(renderer) {
      skyColor+=mix(vec3(.06,.41,.91),vec3(.7,.13,.42),float(i))*beam*beams*max(0.,cos(yaw))*exp(-height*6.)*.55;
     }
   }
-  gl_FragColor=vec4(skyColor,1.);
+  gl_FragColor=vec4((skyColor+haze*mix(.95,.35,macro))*vig,1.);
  }`,
     {
+      ...lights,
       starMap: { value: tex.texture },
       angle: { value: 0 },
       tilt: { value: 0 },
@@ -244,7 +262,24 @@ function bridge() {
 export function night(renderer) {
   const background = new T.Scene(),
     cam = new T.PerspectiveCamera(45, 1, 0.5, 2100)
-  const dome = sky(renderer),
+  const target = () => new T.WebGLRenderTarget(1, 1, { depthBuffer: false })
+  const reflection = target(),
+    glow = target(),
+    half = target()
+  const noiseData = new Uint8Array(256 * 256)
+  const rng = random(42)
+  for (let i = 0; i < noiseData.length; i++) noiseData[i] = rng() * 256
+  const ripples = new T.DataTexture(noiseData, 256, 256, T.RedFormat)
+  ripples.magFilter = ripples.minFilter = T.LinearFilter
+  ripples.wrapS = ripples.wrapT = T.RepeatWrapping
+  ripples.needsUpdate = true
+  const dome = sky(renderer, {
+      reflected: { value: reflection.texture },
+      glow: { value: glow.texture },
+      ripples: { value: ripples },
+      line: { value: 0 },
+      macro: { value: 0 },
+    }),
     rand = random(19),
     stars = [],
     colors = []
@@ -268,8 +303,37 @@ export function night(renderer) {
       blending: T.AdditiveBlending,
     }),
   )
-  background.add(dome, star, buildings(), bridge())
-  return (camera, az, el, t, poster) => {
+  const eye = new T.Camera(),
+    city = new T.Scene()
+  city.add(buildings(), bridge())
+  background.add(dome, star)
+  const blur = plane(
+    `
+   uniform sampler2D src;uniform vec2 d;
+   void main(){
+    vec3 c=texture2D(src,v).rgb*4.;
+    c+=texture2D(src,v+d).rgb+texture2D(src,v-d).rgb;
+    c+=texture2D(src,v+vec2(d.x,-d.y)).rgb+texture2D(src,v+vec2(-d.x,d.y)).rgb;
+    gl_FragColor=vec4(c*.125,1.);
+   }`,
+    { src: { value: null }, d: { value: new T.Vector2() } },
+  )
+  const scatter = plane(
+    `
+   uniform sampler2D src;uniform vec2 d;
+   void main(){
+     vec3 c=texture2D(src,v).rgb*.23;
+     for(int i=0;i<3;i++){
+       float k=float(i);
+       vec2 a=d*(1.1+3.4*k*k), b=a*vec2(1.,-1.);
+       c+=(texture2D(src,v+a).rgb+texture2D(src,v-a).rgb+texture2D(src,v+b).rgb+texture2D(src,v-b).rgb)*(.104-.022*k);
+     }
+     gl_FragColor=vec4(c,1.);
+   }`,
+    { src: { value: half.texture }, d: { value: new T.Vector2() } },
+  )
+  let width, height
+  function render(camera, az, el, t, poster, macro, swarm, fx) {
     cam.aspect = camera.aspect
     cam.fov = camera.fov
     cam.updateProjectionMatrix()
@@ -287,134 +351,57 @@ export function night(renderer) {
       ? 0.5
       : Math.max(0, Math.min(1, (t - 7) / 2, (15 - t) / 1.6)) +
         Math.max(0, Math.min(1, (t - 50) / 4))
+
+    const line = Math.max(0.001, Math.min(1.12, 0.5 - Math.tan(pitch + 0.118) / lens))
+    u.line.value = line
+    u.macro.value = macro
+    // Only indirect light is integrated at lower resolution. Draw the actual
+    // sky, water, city, airframes and emitters directly into the full canvas.
+    renderer.setRenderTarget(reflection)
+    renderer.clear(true, false, false)
+    renderer.render(city, cam)
+    const scale = reflection.height / height
+    for (const lamp of [swarm, fx]) {
+      if (!lamp.visible) continue
+      const p = lamp.material.uniforms
+      const size = p.size.value,
+        ratio = p.ratio.value
+      p.size.value *= scale
+      p.ratio.value *= scale
+      p.gain.value = 1.16
+      renderer.render(lamp, camera)
+      p.size.value = size
+      p.ratio.value = ratio
+      p.gain.value = 1
+    }
+    renderer.setRenderTarget(half)
+    renderer.render(blur, eye)
+    renderer.setRenderTarget(glow)
+    renderer.render(scatter, eye)
+    renderer.setRenderTarget(null)
+    renderer.clear(false, true, false)
     renderer.render(background, cam)
-    return Math.max(0.001, Math.min(1.12, 0.5 - Math.tan(pitch + 0.118) / lens))
+    if (line < 1) {
+      const h = Math.floor(height * line)
+      renderer.setScissor(0, h, width, height - h)
+      renderer.setScissorTest(true)
+      renderer.render(city, cam)
+      renderer.setScissorTest(false)
+    }
+    renderer.clearDepth()
   }
-}
-// A multi-resolution light pyramid drives both the optical glow and wind-rippled reflections.
-export function film(renderer) {
-  const target = (depthBuffer = false, hdr = true) =>
-    new T.WebGLRenderTarget(1, 1, {
-      depthBuffer,
-      type:
-        hdr && renderer.extensions.has('EXT_color_buffer_float')
-          ? T.HalfFloatType
-          : T.UnsignedByteType,
-    })
-  const main = target(false, false),
-    bg = target(true, false),
-    fore = target(true, false),
-    levels = Array.from({ length: 5 }, () => target(false, false))
-  const compose = plane(
-    `uniform sampler2D base,fg;void main(){
-   vec4 a=texture2D(fg,v);gl_FragColor=vec4(a.rgb+texture2D(base,v).rgb*(1.-clamp(a.a,0.,1.)),1.);
- }`,
-    { base: { value: bg.texture }, fg: { value: fore.texture } },
-  )
-  const blur = plane(
-    `
- uniform sampler2D src;uniform vec2 d;uniform float threshold;
- void main(){
-  vec3 c=texture2D(src,v).rgb*4.;
-  c+=texture2D(src,v+d).rgb+texture2D(src,v-d).rgb;
-  c+=texture2D(src,v+vec2(d.x,-d.y)).rgb+texture2D(src,v+vec2(-d.x,d.y)).rgb;
-  c*=.125;
-  c*=smoothstep(threshold,threshold+.24,max(c.r,max(c.g,c.b))+.24-step(.01,threshold)*.24);
-  gl_FragColor=vec4(c,1.);
- }`,
-    { src: { value: null }, d: { value: new T.Vector2() }, threshold: { value: 0 } },
-  )
-  const uni = {
-    base: { value: bg.texture },
-    fg: { value: fore.texture },
-    src: { value: main.texture },
-    line: { value: 0.26 },
-    time: { value: 0 },
-    macro: { value: 0 },
-    vignette: { value: 1 },
+  render.resize = (w, h) => {
+    width = w
+    height = h
+    const k = Math.min(1, 960 / Math.max(w, h))
+    const x = Math.max(2, Math.round(w * k)),
+      y = Math.max(2, Math.round(h * k))
+    reflection.setSize(x, y)
+    half.setSize(x >> 1, y >> 1)
+    glow.setSize(x >> 1, y >> 1)
+    blur.material.uniforms.src.value = reflection.texture
+    blur.material.uniforms.d.value.set(0.93 / x, 0.93 / y)
+    scatter.material.uniforms.d.value.set(1 / x, 1 / y)
   }
-  levels.forEach((o, i) => (uni['b' + i] = { value: o.texture }))
-  const grade = plane(
-    noise +
-      `
- uniform sampler2D base,fg,src,b0,b1,b2,b3,b4;
- uniform float line,time,macro,vignette;
- vec3 bloom(vec2 uv){
-   return .14*texture2D(b0,uv).rgb+.18*texture2D(b1,uv).rgb+
-    .27*texture2D(b2,uv).rgb+.43*texture2D(b3,uv).rgb+.63*texture2D(b4,uv).rgb;
- }
- void main(){
-  vec4 body=texture2D(fg,v);
-  vec3 col;
-  float f=line-v.y;
-  if(f>0.){
-    vec2 p=vec2(v.x*37.,f*640.);
-    float r=N(p+time*vec2(.9,-2.1))-.5;
-    float w=N(p*vec2(.38,.34)-time*vec2(.39,.93))-.5;
-    float s=N(p*vec2(2.,2.4)+time*vec2(.45,-4.9))-.5;
-    float c=(.06+.74*f)*(r+w+.56*s);
-    vec2 q=vec2(v.x+.073*c,line+.002+abs(f*1.68+c*1.67));
-    vec3 reflection=texture2D(src,q).rgb*.51+texture2D(b0,q).rgb*.33+bloom(q);
-    reflection=mix(reflection,texture2D(src,vec2(q.x,1.-fract(f*.4))).rgb*.15,macro*.85);
-    reflection*=1.-smoothstep(.86,1.,q.y);
-    vec3 sheen=texture2D(b3,vec2(q.x,line+.05)).rgb*(1.-smoothstep(.82,1.,line));
-    col=vec3(.006,.026,.062)+(reflection*.87+sheen*.35)*max(.1,.81-f*1.6)*(.76+.6*s+.4*w);
-    col+=vec3(.03,.065,.117)*max(0.,s+r+w)*.64;
-    col=col*(1.-clamp(body.a,0.,1.))+body.rgb+bloom(v)*.43;
-  }else{
-    col=body.rgb+texture2D(base,v).rgb*(1.-body.a)+bloom(v)*mix(1.01,.36,macro);
-  }
-  col*=1.-vignette*.78*dot(v-.5,v-.5);
-  vec3 knee=max(col-.67,0.);
-  col=min(col,vec3(.67))+knee/(1.+knee*2.95);
-  col+=.009*(hash(gl_FragCoord.xy)-.5);
-  gl_FragColor=vec4(col,1.);
- }`,
-    uni,
-  )
-  const eye = new T.Camera()
-  return {
-    resize(w, h) {
-      // Keep all visible geometry at full resolution. The inset target is only
-      // used by the glow and the distorted reflections below the waterline.
-      const decimate = Math.max(w, h) > 2500
-      main.setSize(decimate ? w >> 1 : w, decimate ? h >> 1 : h)
-      bg.setSize(w, h)
-      fore.setSize(w, h)
-      w = main.width
-      h = main.height
-      for (let o of levels) {
-        w = Math.max(1, w >> 1)
-        h = Math.max(1, h >> 1)
-        o.setSize(w, h)
-      }
-    },
-    begin() {
-      renderer.setRenderTarget(bg)
-      renderer.clear()
-    },
-    foreground() {
-      renderer.setRenderTarget(fore)
-      renderer.clear()
-    },
-    finish(t, line, macro) {
-      renderer.setRenderTarget(main)
-      renderer.render(compose, eye)
-      let src = main
-      for (let i = 0; i < levels.length; i++) {
-        const u = blur.material.uniforms
-        u.src.value = src.texture
-        u.d.value.set(0.93 / src.width, 0.93 / src.height)
-        u.threshold.value = i === 0 ? 0.245 : 0
-        renderer.setRenderTarget(levels[i])
-        renderer.render(blur, eye)
-        src = levels[i]
-      }
-      uni.line.value = line
-      uni.time.value = t
-      uni.macro.value = macro
-      renderer.setRenderTarget(null)
-      renderer.render(grade, eye)
-    },
-  }
+  return render
 }

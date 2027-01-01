@@ -1,4 +1,5 @@
 import './style.css'
+import { soundtrack } from './soundtrack.js'
 import { createShow } from './scene.js'
 import { chapters } from './choreography.js'
 
@@ -47,9 +48,12 @@ $('share').onclick = async () => {
     if (e.name !== 'AbortError') window.prompt('공연 링크를 복사하세요.', url)
   }
 }
-const music = new Audio(import.meta.env.BASE_URL + 'skyloom.mp3')
-music.preload = 'none'
-music.loop = true
+const music = soundtrack(() => {
+  if (playing && audible) {
+    play()
+    toast('음악이 중단됐습니다. 재생을 눌러 이어 보세요.')
+  }
+})
 const names = ['시네마틱', '전체 보기', '자유 시점'],
   keys = ['cinema', 'wide', 'orbit']
 const canvas = $('sky'),
@@ -148,21 +152,30 @@ function wake() {
   clearTimeout(idle)
   if (playing && $('menu').hidden) idle = setTimeout(() => stage.classList.add('idle'), 3100)
 }
+let audioGeneration = 0
 function sync() {
+  const token = ++audioGeneration
+  music.stop()
   if (!audible || !playing) {
-    music.pause()
     return
   }
-  music.currentTime = time
-  music.play().catch((e) => {
-    if (e.name === 'AbortError') return
-    audible = false
-    icon('sound', 'mute', '소리 켜기')
-    toast('음원을 재생할 수 없습니다.')
-  })
+  music
+    .ready()
+    .then(() => {
+      if (token === audioGeneration) return music.start(time)
+    })
+    .catch(() => {
+      if (token !== audioGeneration) return
+      audible = false
+      icon('sound', 'mute', '소리 켜기')
+      toast('음원을 재생할 수 없습니다.')
+    })
 }
 const stamp = (t) => '0' + Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0')
-function update() {
+let lastUI = -1
+function update(force = true) {
+  if (!force && time >= lastUI && time - lastUI < 0.095) return
+  lastUI = time
   $('elapsed').textContent = stamp(time)
   input.value = time
   $('rail').style.setProperty('--progress', (time / 60) * 100 + '%')
@@ -193,7 +206,7 @@ $('sound').onclick = () => {
   audible = !audible
   icon('sound', audible ? 'sound' : 'mute', audible ? '소리 끄기' : '소리 켜기')
   if (audible && !playing) {
-    music.load()
+    music.ready().catch(() => {})
     toast('재생할 때 음악이 함께 나옵니다.')
   }
   sync()
@@ -370,10 +383,8 @@ function render(now) {
   let dt = Math.max(0, Math.min(0.12, (now - lastDraw) * 0.001))
   lastDraw = now
   if (playing) {
-    time = (time + Math.max(0, now - last) * 0.001) % 60
-    if (audible && !music.paused && Math.abs(music.currentTime - time) > 0.18)
-      music.currentTime = time
-    update()
+    time = music.position() ?? (time + Math.max(0, now - last) * 0.001) % 60
+    update(false)
     dirty = true
   }
   last = now

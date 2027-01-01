@@ -7,19 +7,19 @@ export function cinema(t, aspect, hover = 0) {
   const E = (a, b) => glide((t - a) / (b - a)),
     band = (a, b, c, d) => E(a, b) * (1 - E(c, d))
   const wide = Math.max(1, 1.42 / aspect),
-    pull = E(3.05, 10.45)
-  const orbit = band(21.1, 23.5, 25.5, 29.95),
-    wing = band(27, 30.1, 34, 37)
-  const heart = band(34, 36.1, 37.4, 39)
-  const turn = E(18.93, 20.37) - E(22.65, 29.75) + E(38.83, 40.95) - E(41.4, 45.8)
+    pull = E(2.65, 9.5)
+  const orbit = band(23, 25.35, 27.5, 30.5),
+    wing = band(28, 30.5, 33, 35.9)
+  const heart = band(33, 34.9, 36.4, 37.5)
+  const turn = E(18.84, 21.85) - E(24.25, 30.5) + E(38.0, 40.55) - E(43, 46.5)
   const angle =
     PI * turn +
     (0.55 * cos(0.69 * t) + 0.13) * (1 - pull) +
     pull *
       (0.095 * sin(t * 0.49) +
         0.36 * wing * sin((t - 31.4) * 0.85) +
-        0.41 * heart * sin((t - 37) * 0.84) +
-        0.3 * orbit * sin((t - 24.5) * 1.2))
+        0.41 * heart * sin((t - 36) * 0.84) +
+        0.3 * orbit * sin((t - 26.5) * 1.2))
   let el =
     (0.31 * cos(0.89 * t) - 0.028) * (1 - pull) +
     pull * (0.022 * sin(0.63 * t) + 0.24 * orbit * cos(t * 0.93) + 0.096 * wing * sin(1.12 * t))
@@ -35,22 +35,25 @@ export function cinema(t, aspect, hover = 0) {
     orbit * 3.1 -
     (aspect < 0.85 ? 4 * wide * smooth((radius - 35) / 60) : 0)
   const heartPass = t >= 31
-  const fly = heartPass ? band(36, 37.65, 41.1, 42.95) : band(14.45, 16.75, 20.35, 22.57)
-  const z = heartPass ? (39.3 - t) * 20 : (18.55 - t) * 32
-  const u = heartPass ? (t - 37.55) / 3.55 : (t - 16.75) / 3.6
-  const yaw = heartPass ? PI * E(38.83, 40.95) : PI * E(18.93, 20.37)
-  const near = heartPass ? band(37.7, 38.95, 39.67, 40.9) : band(16.6, 17.8, 19.2, 20.33)
-  const theta = heartPass ? u * 3.7 + 0.15 : 5.65 * u - 1.25
-  const side = (heartPass ? 4.9 : 5.9) * near
-  const bx = heartPass ? near * (-4.9 + 1.35 * cos(theta)) : side * cos(theta)
-  const by = heartPass ? 1.1 + near * 1.4 * sin(theta) : side * sin(theta)
-  const az = mix(angle, yaw + 0.11 * near * cos(theta), fly) + hover * (1 - 0.68 * fly)
+  const fly = heartPass ? band(35.35, 36.95, 42.2, 44.45) : band(13.35, 15.35, 22.45, 24.55)
+  // Cruise through the middle, accelerate only once clear of the end rings.
+  const u = heartPass ? (t - 36) / 6.55 : (t - 15.35) / 7.1
+  const q = u - 0.5
+  const z = heartPass ? -q * (18 + 135 * q * q) : -q * (92 + 55 * q * q)
+  const yaw = PI * (heartPass ? E(38.0, 40.55) : E(18.84, 21.85))
+  const near = heartPass ? band(36.45, 38.65, 40.05, 42.2) : band(15.3, 16.8, 20.85, 22.45)
+  const theta = heartPass ? u * 6.65 - 1.6 : u * 9.45 - 3.3
+  const side = near * (5.05 + 1.38 * sin(theta * 1.7))
+  const bx = heartPass ? near * (-6.85 + 0.8 * cos(theta)) : side * cos(theta)
+  const by = heartPass ? 1 + near * (1.5 * cos(theta) - 0.55) : side * sin(theta)
+  const pan = heartPass ? 0.22 * sin(theta * 1.9) : 0.26 * cos(theta + 0.48)
+  const az = mix(angle, yaw + near * pan, fly) + hover * (1 - 0.68 * fly)
   const x = mix(radius * sin(angle + hover) * cos(el), bx, fly)
   const y = mix(radius * sin(el) + base, by, fly)
   const depth = mix(radius * cos(angle + hover) * cos(el), z, fly)
-  el = mix(el, 0.12 * near * sin(theta), fly)
-  bank = mix(bank, near * 0.32 * cos(theta - 0.6) - 0.16 * sin(PI * u), fly)
-  const fov = 45 + fly * (heartPass ? 27 : 36)
+  el = mix(el, near * (heartPass ? 0.29 * cos(theta) : 0.21 * sin(theta + 0.45)), fly)
+  bank = mix(bank, near * (0.39 * cos(theta - 0.6) - 0.15 * sin(3 * PI * u)), fly)
+  const fov = 45 + fly * (heartPass ? 24 : 30) + 9 * near * sin(PI * u) ** 2
   return {
     x,
     y,
@@ -62,6 +65,6 @@ export function cinema(t, aspect, hover = 0) {
     fly,
     dist: Math.hypot(x, y - base, depth),
     look: base,
-    lock: 1 - E(5.7, 9),
+    lock: 1 - E(4.5, 8.6),
   }
 }

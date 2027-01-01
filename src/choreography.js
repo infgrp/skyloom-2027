@@ -3,12 +3,12 @@ export { COUNT }
 export const chapters = [
   [0, '첫 비행'],
   [9, '빛으로 쓴 2027'],
-  [16, '빛의 터널'],
-  [21, '별의 궤도'],
-  [29, '나비의 비행'],
-  [37, '마음 하나'],
-  [43, '새해 인사'],
-  [53, '피날레'],
+  [15, '빛의 터널'],
+  [23, '별의 궤도'],
+  [30, '나비의 비행'],
+  [36, '마음 하나'],
+  [45, '새해 인사'],
+  [54, '피날레'],
 ]
 const { sin, cos, PI } = Math,
   tau = 2 * PI
@@ -36,9 +36,9 @@ export function flight(path) {
     // established at build time, independent of the display refresh rate.
     const arc = 4 * u * (1 - u),
       hold = (a, b) => glide((t - a) / 0.65) * glide((b - t) / 0.65)
-    const wings = hold(30.05, 34),
-      heart = hold(37.55, 41.1),
-      orbit = hold(23.9, 26.25)
+    const wings = hold(30.5, 33),
+      heart = hold(36, 42.55),
+      orbit = hold(25.45, 27.5)
     const fold = wings * sin((t - 30.3) * 3.18),
       stretch = fold * fold
     const scale = 1 + 0.073 * arc + 0.071 * heart * (0.5 + 0.5 * sin(5.027 * t)) ** 4
@@ -46,7 +46,7 @@ export function flight(path) {
       (act % 2 ? 1 : -1) * 0.235 * arc +
       0.24 * orbit * sin(2.12 * (t - 24)) +
       0.088 * wings * sin(t * 2.2) +
-      0.76 * hold(16.75, 20.35) * sin((t - 17.65) * 1.65) +
+      0.76 * hold(15.35, 22.45) * sin((t - 17.65) * 1.65) +
       0.39 * glide((5.15 - t) / 2.6) * sin(t * 0.73)
     const ca = cos(angle) * scale,
       sa = sin(angle) * scale

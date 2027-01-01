@@ -1,6 +1,6 @@
 export const COUNT = 5000
-export const starts = [0, 5.15, 13.2, 20.35, 26.25, 34, 41.1, 49.4]
-export const spans = [0, 5.15, 3.55, 3.55, 3.8, 3.55, 3.7, 4.75]
+export const starts = [0, 4.45, 12.35, 22.45, 27.5, 33, 42.55, 50.25]
+export const spans = [0, 4.25, 3, 3, 3, 3, 3.35, 3.9]
 export const clearance = 0.625
 export const foldLimit = 0.68
 export function routeMinimum(ax, ay, az, bx, by, bz) {

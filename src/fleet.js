@@ -154,11 +154,18 @@ export function fleet(scene, data) {
     bounds.setFromProjectionMatrix(clip)
     let farCount = 0,
       nearCount = 0
+    // At a projected diameter below 14 px the LED covers the airframe.
+    // Keep a full 3D track for picking, and instantiate rigid parts as they resolve.
+    const cutoff = Math.min(
+      64,
+      (0.48 * camera.projectionMatrix.elements[5] * camera.userData.height) / 28,
+    )
     for (let i = 0; i < COUNT; i++) {
       const j = i * 3,
         seed = i * 2.399963
       envelope.center.fromArray(pos, j)
-      if (!bounds.intersectsSphere(envelope)) continue
+      const d2 = envelope.center.distanceToSquared(camera.position)
+      if (d2 > cutoff * cutoff || !bounds.intersectsSphere(envelope)) continue
       const f = dt > 0 && dt < 0.15 ? 1 / dt : 0
       let ax = 0.036 * Math.cos(seed + t * 2.3) - 0.21 * Math.tanh((pos[j] - old[j]) * f * 0.04)
       let az =
@@ -169,11 +176,7 @@ export function fleet(scene, data) {
         detail.rotation.z += ax
         continue
       }
-      const high =
-        (pos[j] - camera.position.x) ** 2 +
-          (pos[j + 1] - camera.position.y) ** 2 +
-          (pos[j + 2] - camera.position.z) ** 2 <
-        10 * 10
+      const high = d2 < 38
       const attr = (high ? near : bodies).geometry.attributes,
         n = high ? nearCount++ : farCount++
       attr.offset.setXYZ(n, pos[j], pos[j + 1], pos[j + 2])
@@ -185,6 +188,7 @@ export function fleet(scene, data) {
     bodies.geometry.instanceCount = farCount
     near.geometry.instanceCount = nearCount
     for (let batch of [bodies, near])
-      for (let k of ['offset', 'lamp', 'bank']) batch.geometry.attributes[k].needsUpdate = true
+      if (batch.geometry.instanceCount)
+        for (let k of ['offset', 'lamp', 'bank']) batch.geometry.attributes[k].needsUpdate = true
   }
 }

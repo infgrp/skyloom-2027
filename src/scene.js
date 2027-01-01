@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { night, random, film } from './night.js'
+import { night, random } from './night.js'
 import { flight, smooth } from './choreography.js'
 import { fleet } from './fleet.js'
 import { cinema } from './camera.js'
@@ -9,8 +9,32 @@ function lights(pos, color, fire = false) {
   const geo = new T.BufferGeometry()
   geo.setAttribute('position', new T.BufferAttribute(pos, 3).setUsage(T.DynamicDrawUsage))
   geo.setAttribute('tint', new T.BufferAttribute(color, 3).setUsage(T.DynamicDrawUsage))
+  // Bake the lamp PSF once, including anamorphic streak and the soft knee.
+  const size = 128,
+    pixels = new Uint8Array(size * size * 4)
+  for (let j = 0; j < size * size; j++) {
+    const x = ((j % size) + 0.5) / size - 0.5,
+      y = (Math.floor(j / size) + 0.5) / size - 0.5
+    const r = Math.hypot(x, y) * 0.94
+    const core = 1 - smooth((r - 0.083) / 0.085)
+    const halo =
+      (Math.exp(-8.5 * r) * 0.72 +
+        Math.exp(-4.95 * r) * 0.14 +
+        0.09 * Math.exp(-Math.abs(y) * 62 - Math.abs(x) * 4.4)) *
+      (1 - smooth((r - 0.32) / 0.15))
+    pixels[4 * j] = Math.round(127 * (halo + core * 0.91))
+    pixels[4 * j + 1] = Math.round(255 * core)
+  }
+  const profile = new T.DataTexture(pixels, size, size)
+  profile.magFilter = profile.minFilter = T.LinearFilter
+  profile.needsUpdate = true
   const mat = new T.ShaderMaterial({
-    uniforms: { ratio: { value: 1 }, size: { value: 1 } },
+    uniforms: {
+      profile: { value: profile },
+      gain: { value: 1 },
+      ratio: { value: 1 },
+      size: { value: 1 },
+    },
     vertexShader: `
   uniform float ratio,size;
   attribute vec3 tint;
@@ -23,21 +47,19 @@ function lights(pos, color, fire = false) {
    gl_PointSize=clamp(size/depth,5.,ratio*${fire ? '20.' : '66.'});
    ${fire ? '' : 'col*=.28+.72*smoothstep(2.,27.,depth); if(depth<2.)gl_PointSize*=.66;'}
    // Trim almost-transparent outer pixels. Lens scatter continues in the bloom pass.
-   gl_PointSize*=.59;
+   gl_PointSize*=.47;
+   vec2 ndc=gl_Position.xy/max(.001,gl_Position.w);
+   col*=max(.46,1.-.175*dot(ndc,ndc));
    gl_Position.z-=.00055;
   }`,
     fragmentShader: `
    varying vec3 col;
+   uniform sampler2D profile;uniform float gain;
    void main(){
-    vec2 p=gl_PointCoord-.5;
-    float r=length(p)*1.18;
-    if(r>.59)discard;
-    float core=1.-smoothstep(.083,.168,r);
-    float halo=exp(-8.5*r)*.72+exp(-4.95*r)*.14;
-    halo+=.09*exp(-abs(p.y)*50.-abs(p.x)*3.5);
-    halo*=1.-smoothstep(.42,.59,r);
-    vec3 c=col*(halo+core*.91)+col*col*core*.30;
-    gl_FragColor=vec4(c,0.);
+    vec2 a=texture2D(profile,gl_PointCoord).rg;
+    vec3 c=col*(a.r*2.)+col*col*a.g*.30;
+    vec3 k=max(c-.62,0.);
+    gl_FragColor=vec4((min(c,vec3(.62))+k/(1.+k*2.6))*gain,0.);
    }`,
     transparent: true,
     blending: T.CustomBlending,
@@ -50,7 +72,11 @@ function lights(pos, color, fire = false) {
   group.userData.refresh = (height, ratio, scale) => {
     mat.uniforms.size.value = height * scale
     mat.uniforms.ratio.value = ratio
-    geo.attributes.position.needsUpdate = geo.attributes.tint.needsUpdate = true
+    for (const attr of [geo.attributes.position, geo.attributes.tint]) {
+      attr.clearUpdateRanges()
+      if (fire && geo.drawRange.count > 0) attr.addUpdateRange(0, geo.drawRange.count * 3)
+      attr.needsUpdate = true
+    }
   }
   return group
 }
@@ -140,12 +166,12 @@ export async function createShow(canvas) {
     alpha: false,
     powerPreference: 'high-performance',
   })
+  renderer.outputColorSpace = T.LinearSRGBColorSpace
   renderer.autoClear = false
   renderer.setClearColor(0, 0)
   const scene = new T.Scene(),
     camera = new T.PerspectiveCamera(45, 1, 0.014, 1500)
   const bg = night(renderer),
-    effect = film(renderer),
     swarm = lights(data.pos, data.color),
     fx = fireworks()
   const updateFleet = fleet(scene, data)
@@ -175,7 +201,8 @@ export async function createShow(canvas) {
     const w = Math.round(width * ratio),
       h = Math.round(height * ratio)
     renderer.setSize(w, h, false)
-    effect.resize(w, h)
+    camera.userData.height = h
+    bg.resize(w, h)
     camera.aspect = width / height
     camera.updateProjectionMatrix()
     return { w, h, ultra }
@@ -268,11 +295,8 @@ export async function createShow(canvas) {
       fx.userData.animate(t, a, poster)
       fx.userData.refresh(canvas.height, opticalScale, 2.06 * scale)
     }
-    effect.begin()
-    const horizon = bg(camera, az, mode === 2 ? el : el * 0.32, t, poster)
-    effect.foreground()
+    bg(camera, az, mode === 2 ? el : el * 0.32, t, poster, close, swarm, fx)
     renderer.render(scene, camera)
-    effect.finish(t, horizon, close)
   }
   return { draw, resize, quality, pick, view, lead: data.lead }
 }

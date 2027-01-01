@@ -4,7 +4,7 @@ import { flight } from '../src/choreography.js'
 import assert from 'node:assert/strict'
 const buf = readFileSync(new URL('../src/formation.bin', import.meta.url))
 const data = flight(new Float32Array(buf.buffer, buf.byteOffset, buf.byteLength / 4))
-const range = [0, 5, 10, 15, 17, 20, 22, 30, 37, 39, 41, 44, 54, 60]
+const range = [0, 5, 10, 15, 16, 22, 24, 30, 36, 37, 42, 44, 54, 60]
 const summary = range.map(() => ({ min: Infinity }))
 const cases = [
   [16 / 9, 0],
@@ -39,3 +39,4 @@ for (let n = 0; n < 60 * rate; n++) {
 }
 console.table(summary.slice(0, -1))
 assert(summary.every((s) => s.min > 0.35))
+assert(summary[4].min > 0.8 && summary[9].min > 0.8, 'fly-by clearance')
